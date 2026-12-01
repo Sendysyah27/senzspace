@@ -116,6 +116,17 @@ object ApiToken {
     }
 
     fun check(ctx: Context, authHeader: String?): Boolean {
+        // Fase 2: banding constant-time di Rust (skema token TIDAK berubah).
+        return try {
+            val token = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY, null) ?: return false
+            RustBridge.nativeApiCheckAuth(authHeader, token)
+        } catch (_: Throwable) {
+            legacyCheck(ctx, authHeader)
+        }
+    }
+
+    private fun legacyCheck(ctx: Context, authHeader: String?): Boolean {
         val token = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY, null) ?: return false
         if (authHeader == null || !authHeader.startsWith("Bearer ")) return false
@@ -274,7 +285,7 @@ class ApiServer(private val ctx: Context) {
     }
 
     /** Batas body yang boleh dibaca untuk satu (method, path). */
-    private fun bodyCapFor(method: String, path: String): Int = when {
+    private fun legacyBodyCapFor(method: String, path: String): Int = when {
         method == "POST" && path == "/upload" -> MAX_BODY_UPLOAD
         method == "POST" -> MAX_BODY_JSON
         else -> 0
@@ -291,13 +302,27 @@ class ApiServer(private val ctx: Context) {
             client.soTimeout = 10_000
             val input = client.getInputStream()
             val requestLine = readLine(input, deadlineMs) ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) {
-                send(client, 400, "application/json", errJson("bad request"))
-                return
+            // Fase 2: parse request line di Rust (split(" ") + uppercase,
+            // kosong dipertahankan — sama seperti Kotlin); gagal -> legacy.
+            val method: String
+            val rawTarget: String
+            val parsedLine = rustOrNull { RustBridge.nativeApiParseRequestLine(requestLine) }
+                ?.let {
+                    val nl = it.indexOf('\n')
+                    if (nl < 0) null else it.substring(0, nl) to it.substring(nl + 1)
+                }
+            if (parsedLine != null) {
+                method = parsedLine.first
+                rawTarget = parsedLine.second
+            } else {
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) {
+                    send(client, 400, "application/json", errJson("bad request"))
+                    return
+                }
+                method = parts[0].uppercase()
+                rawTarget = parts[1]
             }
-            val method = parts[0].uppercase()
-            val rawTarget = parts[1]
             val qIdx = rawTarget.indexOf('?')
             val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
             currentRequest.set(method to path)
@@ -345,13 +370,22 @@ class ApiServer(private val ctx: Context) {
             // v0.1.85 (audit F-API-04): chunked TIDAK didukung —
             // tolak eksplisit 400, jangan diam-diam dibaca sebagai
             // body kosong lalu 500 di rute JSON.
-            if (headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true) {
+            val isChunked = try {
+                RustBridge.nativeApiIsChunked(headers["transfer-encoding"])
+            } catch (_: Throwable) {
+                headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+            }
+            if (isChunked) {
                 send(client, 400, "application/json", errJson("transfer-encoding chunked tidak didukung"))
                 return
             }
             val query = if (qIdx >= 0) parseQuery(rawTarget.substring(qIdx + 1)) else emptyMap()
             // Batas body per-route — dicek SEBELUM alokasi.
-            val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            val contentLength = try {
+                RustBridge.nativeApiContentLength(headers["content-length"])
+            } catch (_: Throwable) {
+                headers["content-length"]?.toIntOrNull() ?: 0
+            }
             if (contentLength < 0) {
                 send(client, 400, "application/json", errJson("bad content-length"))
                 return
@@ -417,7 +451,7 @@ class ApiServer(private val ctx: Context) {
     // ---- v0.1.85 (audit CODE-05) — pembatas auth gagal + log audit ----
 
     /** True bila jendela blokir 429 sedang aktif. */
-    private fun isAuthRateLimited(): Boolean {
+    private fun legacyIsAuthRateLimited(): Boolean {
         synchronized(failedAuthLock) {
             return System.currentTimeMillis() < authBlockedUntilMs
         }
@@ -426,7 +460,7 @@ class ApiServer(private val ctx: Context) {
     /** Catat satu kegagalan auth; bila sudah 10 dalam 60 dtk,
      *  pasang blokir 429 selama 60 dtk. Dipanggil HANYA sesudah
      *  check() gagal dan blokir belum aktif. */
-    private fun recordFailedAuth() {
+    private fun legacyRecordFailedAuth() {
         synchronized(failedAuthLock) {
             val now = System.currentTimeMillis()
             while (failedAuthTimes.isNotEmpty() && failedAuthTimes.first() < now - 60_000L) {
@@ -447,7 +481,7 @@ class ApiServer(private val ctx: Context) {
      *  (tidak ada retensi log lain di app ini). Dipanggil send()
      *  tiap balasan; /download (yang menulis balasan mentah) memanggil
      *  langsung sesudah streaming sukses. */
-    private fun logApiRequest(method: String, path: String, status: Int, client: Socket) {
+    private fun legacyLogApiRequest(method: String, path: String, status: Int, client: Socket) {
         try {
             val dir = FileStore.folderDir(ctx, "_log-api")
             dir.mkdirs()
@@ -478,17 +512,35 @@ class ApiServer(private val ctx: Context) {
         contentLength: Int,
         bodyDeadlineMs: Long
     ) {
-        val folder = query["folder"] ?: "_inbox"
-        val name = query["name"] ?: ""
-        if (folder !in FILE_KEYS) {
-            send(client, 400, "application/json", errJson("folder tidak diizinkan"))
-            return
-        }
-        // v0.1.85 (audit CODE-07): tolak CR/LF/quote/NUL di samping
-        // "/" "\" ".." yang sudah ditolak — bentuk error sama.
-        if (!FileStore.isSafeFileName(name)) {
-            send(client, 400, "application/json", errJson("nama file tidak valid"))
-            return
+        // Fase 2: validasi folder + nama di Rust (SEBELUM satu byte body
+        // dibaca, seperti dulu); gagal validasi -> kirim error; native
+        // gagal -> validasi legacy di bawah.
+        val folder: String
+        val name: String
+        val uploadEnv = parseValidation(rustOrNull {
+            RustBridge.nativeApiValidateUploadQuery(
+                query["folder"] ?: "_inbox", query["name"] ?: ""
+            )
+        })
+        if (uploadEnv != null) {
+            if (sendValidationError(client, uploadEnv)) return
+            folder = uploadEnv.fields!!.optString("folder", "_inbox")
+            name = uploadEnv.fields!!.optString("name", "")
+        } else {
+            val f = query["folder"] ?: "_inbox"
+            val n = query["name"] ?: ""
+            if (f !in FILE_KEYS) {
+                send(client, 400, "application/json", errJson("folder tidak diizinkan"))
+                return
+            }
+            // v0.1.85 (audit CODE-07): tolak CR/LF/quote/NUL di samping
+            // "/" "\" ".." yang sudah ditolak — bentuk error sama.
+            if (!FileStore.isSafeFileName(n)) {
+                send(client, 400, "application/json", errJson("nama file tidak valid"))
+                return
+            }
+            folder = f
+            name = n
         }
         val dir = FileStore.folderDir(ctx, folder)
         dir.mkdirs()
@@ -549,11 +601,15 @@ class ApiServer(private val ctx: Context) {
                 }
             }
         }
-        sendJson(client, 200, JSONObject().apply {
-            put("uploaded", dest.name)
-            put("folder", folder)
-            put("size", written)
-        })
+        val successObj = rustOrNull {
+            RustBridge.nativeApiUploadSuccessJson(dest.name, folder, written)
+        }?.let { try { JSONObject(it) } catch (_: Throwable) { null } }
+            ?: JSONObject().apply {
+                put("uploaded", dest.name)
+                put("folder", folder)
+                put("size", written)
+            }
+        sendJson(client, 200, successObj)
     }
 
     // ---- v0.1.85 (audit F-API-02) — status target shed ----
@@ -566,7 +622,7 @@ class ApiServer(private val ctx: Context) {
      *  (hidup, tidak foreground — broadcast dikirim, hasil menunggu
      *  konfirmasi tick guard). Dibaca dari ActivityManager (proses
      *  app sendiri) + marker shed-<suffix>.json. */
-    private fun shedTargetState(slot: Int, suffix: String): String {
+    private fun legacyShedTargetState(slot: Int, suffix: String): String {
         val prefix = "${ctx.packageName}:"
         val procs = try {
             (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
@@ -598,7 +654,7 @@ class ApiServer(private val ctx: Context) {
         return if (foreground) "foreground" else "background"
     }
 
-    private fun parseQuery(q: String): Map<String, String> {
+    private fun legacyParseQuery(q: String): Map<String, String> {
         val out = mutableMapOf<String, String>()
         for (pair in q.split("&")) {
             if (pair.isEmpty()) continue
@@ -613,10 +669,28 @@ class ApiServer(private val ctx: Context) {
         return out
     }
 
-    private fun errJson(msg: String): ByteArray =
+    private fun legacyErrJson(msg: String): ByteArray =
         JSONObject().put("error", msg).toString().toByteArray(Charsets.UTF_8)
 
     private fun send(client: Socket, code: Int, contentType: String, body: ByteArray) {
+        // v0.1.85 (audit CODE-05): satu baris log audit per
+        // balasan — method/path dari thread yang sama (tidak ada =
+        // "-" untuk penolakan sebelum baris permintaan dibaca).
+        val req = currentRequest.get()
+        logApiRequest(req?.first ?: "-", req?.second ?: "-", code, client)
+        val head = try {
+            RustBridge.nativeApiResponseHead(code, contentType, body.size.toLong())
+        } catch (_: Throwable) {
+            legacyResponseHead(code, contentType, body.size)
+        }
+        val out = client.getOutputStream()
+        out.write(head.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    /** Head respons HTTP (status line + Content-Type + Content-Length + Connection). */
+    private fun legacyResponseHead(code: Int, contentType: String, bodyLen: Int): String {
         val reason = when (code) {
             200 -> "OK"
             400 -> "Bad Request"
@@ -628,109 +702,470 @@ class ApiServer(private val ctx: Context) {
             503 -> "Service Unavailable"
             else -> "OK"
         }
-        // v0.1.85 (audit CODE-05): satu baris log audit per
-        // balasan — method/path dari thread yang sama (tidak ada =
-        // "-" untuk penolakan sebelum baris permintaan dibaca).
-        val req = currentRequest.get()
-        logApiRequest(req?.first ?: "-", req?.second ?: "-", code, client)
-        val head = "HTTP/1.1 $code $reason\r\n" +
+        return "HTTP/1.1 $code $reason\r\n" +
             "Content-Type: $contentType\r\n" +
-            "Content-Length: ${body.size}\r\n" +
+            "Content-Length: $bodyLen\r\n" +
             "Connection: close\r\n\r\n"
-        val out = client.getOutputStream()
-        out.write(head.toByteArray(Charsets.US_ASCII))
-        out.write(body)
-        out.flush()
     }
 
     private fun sendJson(client: Socket, code: Int, obj: JSONObject) {
         send(client, code, "application/json", obj.toString().toByteArray(Charsets.UTF_8))
     }
 
+    // ---------- Delegasi Rust (fase 2) ----------
+    // Tiap fungsi mencoba Rust dulu; bila native gagal (Throwable
+    // apa pun) jatuh ke implementasi Kotlin lama (legacy*, verbatim)
+    // — app tidak pernah mati karena Rust. Aturan API (routing,
+    // validasi, format respons) sumber kebenarannya di
+    // rust/profile-core/src/api_http.rs + api_routes.rs.
+
+    /** Panggil native Rust; null bila native gagal (pemanggil jatuh ke legacy). */
+    private fun <T> rustOrNull(block: () -> T?): T? {
+        return try {
+            block()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** JSON registry efektif untuk validator Rust. */
+    private fun registryJson(): String = SpaceRegistry.loadJson(ctx)
+
+    /** Root FileStore absolut. */
+    private fun rootPath(): String = FileStore.rootDir(ctx).absolutePath
+
+    /** Kirim balasan packed Rust ("<status>\n<body>"); false bila packed tidak valid. */
+    private fun sendPackedJson(client: Socket, packed: String?): Boolean {
+        if (packed == null) return false
+        val nl = packed.indexOf('\n')
+        if (nl < 0) return false
+        val status = packed.substring(0, nl).toIntOrNull() ?: return false
+        return try {
+            sendJson(client, status, JSONObject(packed.substring(nl + 1)))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Hasil validasi Rust (envelope): null = parse-fail / native gagal -> legacy. */
+    private data class RustValidation(
+        val ok: Boolean,
+        val fields: JSONObject?,
+        val code: Int = 0,
+        val message: String = ""
+    )
+
+    private fun parseValidation(envelopeJson: String?): RustValidation? {
+        if (envelopeJson == null) return null
+        return try {
+            val env = JSONObject(envelopeJson)
+            if (env.optBoolean("parse_fail", false)) null
+            else if (!env.optBoolean("ok", false)) RustValidation(
+                false, null,
+                env.optInt("code", 400), env.optString("message", "error")
+            )
+            else RustValidation(true, env)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Kirim error validasi Rust; true bila error terkirim (panggil return sesudahnya). */
+    private fun sendValidationError(client: Socket, v: RustValidation?): Boolean {
+        if (v == null || v.ok) return false
+        sendJson(client, v.code, JSONObject().put("error", v.message))
+        return true
+    }
+
+    private fun bodyCapFor(method: String, path: String): Int {
+        return try {
+            RustBridge.nativeApiBodyCap(method, path).toInt()
+        } catch (_: Throwable) {
+            legacyBodyCapFor(method, path)
+        }
+    }
+
+    private fun parseQuery(q: String): Map<String, String> {
+        try {
+            val json = RustBridge.nativeApiParseQuery(q)
+            if (json != null) {
+                val obj = JSONObject(json)
+                val out = mutableMapOf<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    out[k] = obj.optString(k, "")
+                }
+                return out
+            }
+            // null = '%' rusak -> legacy melempar (handle() -> 500)
+        } catch (_: Throwable) {
+        }
+        return legacyParseQuery(q)
+    }
+
+    private fun errJson(msg: String): ByteArray {
+        return try {
+            RustBridge.nativeApiErrJson(msg).toByteArray(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            legacyErrJson(msg)
+        }
+    }
+
+    /** Serialisasi state rate-limit (panggil dalam synchronized(failedAuthLock)). */
+    private fun authRateStateJsonLocked(): String {
+        return JSONObject().apply {
+            put("failures", JSONArray(failedAuthTimes))
+            put("blocked_until_ms", authBlockedUntilMs)
+        }.toString()
+    }
+
+    /** Tulis balik state Rust ke field legacy (dalam lock). */
+    private fun syncAuthRateStateLocked(stateJson: String) {
+        val obj = JSONObject(stateJson)
+        val arr = obj.optJSONArray("failures")
+        failedAuthTimes.clear()
+        if (arr != null) {
+            for (i in 0 until arr.length()) failedAuthTimes.addLast(arr.optLong(i))
+        }
+        authBlockedUntilMs = obj.optLong("blocked_until_ms", 0L)
+    }
+
+    private fun isAuthRateLimited(): Boolean {
+        synchronized(failedAuthLock) {
+            return try {
+                val packed = RustBridge.nativeApiAuthRecord(
+                    authRateStateJsonLocked(), System.currentTimeMillis(), true
+                )
+                val bar = packed.indexOf('|')
+                if (bar < 0) throw IllegalStateException("auth record buruk")
+                when (packed.substring(0, bar)) {
+                    "blocked" -> true
+                    "allowed" -> false
+                    else -> throw IllegalStateException("auth record buruk")
+                }
+            } catch (_: Throwable) {
+                legacyIsAuthRateLimited()
+            }
+        }
+    }
+
+    private fun recordFailedAuth() {
+        synchronized(failedAuthLock) {
+            try {
+                val now = System.currentTimeMillis()
+                val packed = RustBridge.nativeApiAuthRecord(
+                    authRateStateJsonLocked(), now, false
+                )
+                val bar = packed.indexOf('|')
+                if (bar < 0) throw IllegalStateException("auth record buruk")
+                val outcome = packed.substring(0, bar)
+                syncAuthRateStateLocked(packed.substring(bar + 1))
+                if (outcome == "just_blocked") {
+                    Log.w(TAG, "auth dibatasi 429 selama 60 dtk (10 gagal dalam 60 dtk)")
+                }
+                return
+            } catch (_: Throwable) {
+            }
+            legacyRecordFailedAuth()
+        }
+    }
+
+    private fun logApiRequest(method: String, path: String, status: Int, client: Socket) {
+        try {
+            val dir = FileStore.folderDir(ctx, "_log-api")
+            dir.mkdirs()
+            val f = File(dir, "api.log")
+            synchronized(apiLogLock) {
+                if (RustBridge.nativeApiLogShouldRotate(f.length())) f.delete()
+                val line = RustBridge.nativeApiLogLine(
+                    System.currentTimeMillis(), method, path, status, client.port.toLong()
+                )
+                f.appendText(line)
+            }
+            return
+        } catch (_: Throwable) {
+        }
+        legacyLogApiRequest(method, path, status, client)
+    }
+
+    private fun shedTargetState(slot: Int, suffix: String): String {
+        // Fase 2: pengumpulan input (ActivityManager + marker) tetap
+        // Kotlin; KEPUTUSAN state-nya di Rust.
+        return try {
+            val prefix = "${ctx.packageName}:"
+            val procs = try {
+                (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                    .runningAppProcesses ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val live = procs.any { it.processName == "$prefix$suffix" }
+            val foreground = procs.any {
+                it.processName == "$prefix$suffix" &&
+                    (it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+                        it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE)
+            }
+            val marker = try {
+                val f = File(ctx.filesDir, "shed-$suffix.json")
+                if (f.isFile) JSONObject(f.readText()).optLong("shed_ms", 0L) else 0L
+            } catch (_: Exception) {
+                0L
+            }
+            RustBridge.nativeApiShedTargetState(live, foreground, marker, System.currentTimeMillis())
+        } catch (_: Throwable) {
+            legacyShedTargetState(slot, suffix)
+        }
+    }
+
+    private fun resolveFile(space: String?, rel: String?, mustBeDir: Boolean): File? {
+        return try {
+            if (space == null) return legacyResolveFile(space, rel, mustBeDir)
+            val p = RustBridge.nativeFsResolveFile(rootPath(), space, rel ?: "", mustBeDir)
+                ?: return legacyResolveFile(space, rel, mustBeDir)
+            File(p)
+        } catch (_: Throwable) {
+            legacyResolveFile(space, rel, mustBeDir)
+        }
+    }
+
+    private fun sanitizeRecordFileName(raw: String, slot: Int): String {
+        return try {
+            RustBridge.nativeApiSanitizeRecordFileName(raw, slot, System.currentTimeMillis())
+        } catch (_: Throwable) {
+            legacySanitizeRecordFileName(raw, slot)
+        }
+    }
+
+    private fun watchPickupFileName(kind: String, suffix: String): String {
+        return try {
+            RustBridge.nativeApiWatchPickupFile(kind, suffix)
+        } catch (_: Throwable) {
+            legacyWatchPickupFileName(kind, suffix)
+        }
+    }
+
+    private fun legacyWatchPickupFileName(kind: String, suffix: String): String {
+        return when (kind) {
+            "prompt" -> "api-prompt-$suffix.json"
+            "tts" -> "api-tts-$suffix.json"
+            "ttsrecord" -> "api-ttsrecord-$suffix.json"
+            else -> "api-studio-$suffix.json"
+        }
+    }
+
+    private fun watchPickupReason(overlay: Boolean): String {
+        return try {
+            RustBridge.nativeApiWatchPickupReason(overlay)
+        } catch (_: Throwable) {
+            legacyWatchPickupReason(overlay)
+        }
+    }
+
+    private fun legacyWatchPickupReason(overlay: Boolean): String {
+        return if (!overlay) {
+            "Space tidak tampil dalam 60 detik — izin 'Tampil di atas aplikasi lain' belum diberikan. Buka SenzSpace → Pengaturan → API Kontrol → 'Beri izin', lalu kirim ulang tugasnya."
+        } else {
+            "Space tidak tampil dalam 60 detik walau izin overlay sudah ada — activity Space kemungkinan dimatikan Android (tekanan RAM) dan launch gagal. Buka Space sekali, lalu kirim ulang tugasnya."
+        }
+    }
+
+    private fun watchPickupShouldFail(status: String, updated: Long, queuedAt: Long): Boolean {
+        return try {
+            RustBridge.nativeApiWatchPickupShouldFail(status, updated, queuedAt)
+        } catch (_: Throwable) {
+            status == "queued" && updated == queuedAt
+        }
+    }
+
+    /** JSON array /spaces dari Rust (input dikumpulkan Kotlin: proses hidup, fgs, beku). */
+    private fun rustSpacesJsonString(): String {
+        val registry = SpaceRegistry.loadJson(ctx)
+        val procs = liveProcessNames()
+            .map { it.removePrefix("id.senzspace.debug:") }
+            .filter { it.isNotEmpty() }
+            .joinToString(",")
+        val fgs = readGuardState()?.optJSONObject("fgs")?.toString()
+        val frozen = (1..10)
+            .map { SpaceRegistry.suffixForSlot(it) }
+            .filter { LiveFreeze.isFrozen(ctx, it) }
+            .joinToString(",")
+        return RustBridge.nativeApiSpacesJson(
+            rootPath(), ctx.filesDir.absolutePath, registry, procs, fgs, frozen,
+            System.currentTimeMillis()
+        )
+    }
+
+    private fun spaceJsonList(): List<JSONObject> {
+        return try {
+            val arr = JSONArray(rustSpacesJsonString())
+            (0 until arr.length()).map { arr.getJSONObject(it) }
+        } catch (_: Throwable) {
+            legacySpaceJsonList()
+        }
+    }
+
+    /** JSON object field guard dari Rust (mem + guard-state.json + heartbeat). */
+    private fun rustGuardFieldsJsonString(): String {
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        try {
+            am.getMemoryInfo(memInfo)
+        } catch (_: Exception) {
+        }
+        val guardState = readGuardState()?.toString()
+        return RustBridge.nativeApiGuardFieldsJson(
+            guardState, readGuardHeartbeatMs(), memInfo.availMem / (1024 * 1024),
+            memInfo.lowMemory, System.currentTimeMillis()
+        )
+    }
+
+    private fun statusJson(): JSONObject {
+        return try {
+            val interval = ctx.getSharedPreferences("senzspace_ui", Context.MODE_PRIVATE)
+                .getLong("live_interval_ms", 2000L)
+            val json = RustBridge.nativeApiStatusJson(
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(),
+                Settings.canDrawOverlays(ctx), interval,
+                rustGuardFieldsJsonString(), rustSpacesJsonString()
+            ) ?: throw IllegalStateException("Rust status: null")
+            JSONObject(json)
+        } catch (_: Throwable) {
+            legacyStatusJson()
+        }
+    }
+
+    private fun guardJson(): JSONObject {
+        return try {
+            val fgs = readGuardState()?.optJSONObject("fgs")?.toString()
+            JSONObject(RustBridge.nativeApiGuardJson(rustGuardFieldsJsonString(), fgs))
+        } catch (_: Throwable) {
+            legacyGuardJson()
+        }
+    }
+
+    private fun writePromptStatus(suffix: String, status: String, detail: String): Long {
+        return try {
+            val now = System.currentTimeMillis()
+            val json = RustBridge.nativeApiStatusFileNew(status, detail, now, null)
+            java.io.File(ctx.filesDir, "api-prompt-$suffix.json").writeText(json)
+            now
+        } catch (_: Throwable) {
+            legacyWritePromptStatus(suffix, status, detail)
+        }
+    }
+
+    private fun writeTtsStatus(suffix: String, status: String, detail: String): Long {
+        return try {
+            val now = System.currentTimeMillis()
+            val json = RustBridge.nativeApiStatusFileNew(status, detail, now, null)
+            java.io.File(ctx.filesDir, "api-tts-$suffix.json").writeText(json)
+            now
+        } catch (_: Throwable) {
+            legacyWriteTtsStatus(suffix, status, detail)
+        }
+    }
+
+    private fun writeTtsRecordStatus(suffix: String, status: String, detail: String, file: String = ""): Long {
+        return try {
+            val now = System.currentTimeMillis()
+            val json = RustBridge.nativeApiStatusFileNew(status, detail, now, file)
+            java.io.File(ctx.filesDir, "api-ttsrecord-$suffix.json").writeText(json)
+            now
+        } catch (_: Throwable) {
+            legacyWriteTtsRecordStatus(suffix, status, detail, file)
+        }
+    }
+
+    private fun writeStudioStatus(suffix: String, status: String, detail: String, data: JSONObject? = null): Long {
+        return try {
+            val now = System.currentTimeMillis()
+            val obj = JSONObject(RustBridge.nativeApiStatusFileNew(status, detail, now, null))
+            if (data != null) {
+                val keys = data.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    obj.put(k, data.get(k))
+                }
+            }
+            java.io.File(ctx.filesDir, "api-studio-$suffix.json").writeText(obj.toString())
+            now
+        } catch (_: Throwable) {
+            legacyWriteStudioStatus(suffix, status, detail, data)
+        }
+    }
+
     private fun route(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
         when {
             method == "GET" && path == "/ping" -> {
-                sendJson(client, 200, JSONObject().apply {
+                val obj = rustOrNull {
+                    JSONObject(RustBridge.nativeApiPingJson(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong()))
+                } ?: JSONObject().apply {
                     put("ok", true)
                     put("app", "SenzSpace")
                     put("version", BuildConfig.VERSION_NAME)
                     put("build", BuildConfig.VERSION_CODE)
-                })
+                }
+                sendJson(client, 200, obj)
             }
             method == "GET" && path == "/status" -> sendJson(client, 200, statusJson())
             method == "GET" && path == "/guard" -> sendJson(client, 200, guardJson())
             method == "POST" && path == "/guard" -> {
-                // v0.1.78: test hook — paksa shed SATU slot (supaya
-                // live test tidak perlu menunggu RAM benar-benar
-                // kritis). Auth Bearer sama seperti POST lain (dicek
-                // di handle() sebelum route). v0.1.79:
-                // sendShedBroadcast juga menulis marker pending —
-                // tick guard menghitungnya ke shed_count (≤1 tick).
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val action = req.optString("action", "")
-                if (action != "shed") {
-                    sendJson(client, 400, JSONObject().put("error", "action tidak dikenal: $action"))
-                    return
-                }
-                val slot = req.optInt("slot", -1)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                // v0.1.85 (audit F-API-02): balasan HARUS melaporkan
-                // HASIL, bukan cuma "terkirim" — shed ke target mati
-                // / foreground tidak pernah mendarat tapi dulu
-                // dilaporkan sent:true. Target mati / foreground
-                // DITOLAK di sini (broadcast tidak dikirim, jadi
-                // shed_count tidak naik untuk shed yang mustahil);
-                // penolakan dicatat lewat marker supaya tick guard
-                // menaikkan shed_refused_count.
-                val suffix = SpaceRegistry.suffixForSlot(slot)
-                when (shedTargetState(slot, suffix)) {
-                    "foreground" -> {
-                        WatchdogGuardService.writeShedRefusedMarker(ctx, slot, "foreground-refused")
-                        sendJson(client, 200, JSONObject().apply {
-                            put("action", "shed")
-                            put("slot", slot)
-                            put("sent", false)
-                            put("landed", false)
-                            put("reason", "foreground-refused")
-                        })
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateGuard(body, registryJson()) })
+                if (v == null) {
+                    legacyRouteGuard(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val slot = v.fields!!.optInt("slot", -1)
+                    val suffix = SpaceRegistry.suffixForSlot(slot)
+                    val state = shedTargetState(slot, suffix)
+                    when (state) {
+                        "foreground" -> WatchdogGuardService.writeShedRefusedMarker(ctx, slot, "foreground-refused")
+                        "dead" -> WatchdogGuardService.writeShedRefusedMarker(ctx, slot, "dead-activity")
+                        "already-shed" -> {
+                        }
+                        else -> WatchdogGuardService.sendShedBroadcast(ctx, slot)
                     }
-                    "dead" -> {
-                        WatchdogGuardService.writeShedRefusedMarker(ctx, slot, "dead-activity")
-                        sendJson(client, 200, JSONObject().apply {
-                            put("action", "shed")
-                            put("slot", slot)
-                            put("sent", false)
-                            put("landed", false)
-                            put("reason", "dead-activity")
-                        })
-                    }
-                    "already-shed" -> {
-                        sendJson(client, 200, JSONObject().apply {
-                            put("action", "shed")
-                            put("slot", slot)
-                            put("sent", false)
-                            put("landed", true)
-                            put("reason", "confirmed")
-                        })
-                    }
-                    else -> {
-                        WatchdogGuardService.sendShedBroadcast(ctx, slot)
-                        sendJson(client, 200, JSONObject().apply {
-                            put("action", "shed")
-                            put("slot", slot)
-                            put("sent", true)
-                            put("landed", "unknown")
-                            put("reason", "sent-awaiting-confirmation")
-                        })
+                    val packed = rustOrNull { RustBridge.nativeApiGuardShedResponse(state, slot) }
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        when (state) {
+                            "foreground" -> {
+                                sendJson(client, 200, JSONObject().apply {
+                                    put("action", "shed")
+                                    put("slot", slot)
+                                    put("sent", false)
+                                    put("landed", false)
+                                    put("reason", "foreground-refused")
+                                })
+                            }
+                            "dead" -> {
+                                sendJson(client, 200, JSONObject().apply {
+                                    put("action", "shed")
+                                    put("slot", slot)
+                                    put("sent", false)
+                                    put("landed", false)
+                                    put("reason", "dead-activity")
+                                })
+                            }
+                            "already-shed" -> {
+                                sendJson(client, 200, JSONObject().apply {
+                                    put("action", "shed")
+                                    put("slot", slot)
+                                    put("sent", false)
+                                    put("landed", true)
+                                    put("reason", "confirmed")
+                                })
+                            }
+                            else -> {
+                                sendJson(client, 200, JSONObject().apply {
+                                    put("action", "shed")
+                                    put("slot", slot)
+                                    put("sent", true)
+                                    put("landed", "unknown")
+                                    put("reason", "sent-awaiting-confirmation")
+                                })
+                            }
+                        }
                     }
                 }
             }
@@ -740,243 +1175,153 @@ class ApiServer(private val ctx: Context) {
                 sendJson(client, 200, JSONObject().put("spaces", arr))
             }
             method == "POST" && path == "/open" -> {
-                // v0.1.85 (audit F-API-04): JSON rusak -> 400
-                // "body bukan JSON", sama seperti rute lain (dulu 500).
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val slot = req.optInt("slot", -1)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                // v0.1.37: JUJUR soal tampil. Android (BAL) melarang
-                // service di background menarik activity ke depan:
-                // Space ke-launch tapi task-nya visible=false (insiden
-                // 19 Nov 20:28, Space 3). Jadi: launch tetap jalan
-                // (pemanasan WebView), tapi balasan beda menurut
-                // keadaan app — foreground = langsung tampil,
-                // background = notifikasi-tap.
-                // v0.1.42: izin SYSTEM_ALERT_WINDOW ("tampil di atas
-                // aplikasi lain") MEMBEBASKAN launch dari BAL — app
-                // pemegang izin boleh menarik activity ke depan dari
-                // background. Jadi overlay == tampil (tanpa ketuk).
-                val visible = appHasVisibleWindow()
-                val overlay = Settings.canDrawOverlays(ctx)
-                SpaceLauncher.open(
-                    ctx, entry,
-                    clearData = req.optBoolean("clearData", false),
-                    splitWith = if (req.has("splitWith")) req.optInt("splitWith") else null
-                )
-                // v0.1.78: Space dibawa ke depan (app foreground) —
-                // promosikan semua service guard ke foreground selagi
-                // legal (startForeground dari background ditolak).
-                try {
-                    GuardPromoter.promoteAll(ctx)
-                } catch (_: Exception) {
-                }
-                if (visible || overlay) {
-                    sendJson(client, 200, JSONObject().apply {
-                        put("opened", entry.name)
-                        put("slot", entry.slot)
-                        put("visible", true)
-                        if (overlay && !visible) put("via", "overlay")
-                    })
-                } else {
-                    postOpenNotification(entry)
-                    sendJson(client, 202, JSONObject().apply {
-                        put("opened", entry.name)
-                        put("slot", entry.slot)
-                        put("visible", false)
-                        put("needs_tap", true)
-                        put("note", "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
-                    })
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateOpen(body, registryJson()) })
+                if (v == null) {
+                    legacyRouteOpen(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val slot = f.optInt("slot", -1)
+                    val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+                    if (entry == null) {
+                        sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+                        return
+                    }
+                    val clearData = f.optBoolean("clearData", false)
+                    val splitWith = if (f.isNull("splitWith")) null else f.optInt("splitWith", -1)
+                    val visible = appHasVisibleWindow()
+                    val overlay = Settings.canDrawOverlays(ctx)
+                    SpaceLauncher.open(
+                        ctx, entry,
+                        clearData = clearData,
+                        splitWith = splitWith
+                    )
+                    try {
+                        GuardPromoter.promoteAll(ctx)
+                    } catch (_: Exception) {
+                    }
+                    val packed = rustOrNull { RustBridge.nativeApiOpenResponse(entry.name, slot, visible, overlay) }
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        if (visible || overlay) {
+                            sendJson(client, 200, JSONObject().apply {
+                                put("opened", entry.name)
+                                put("slot", entry.slot)
+                                put("visible", true)
+                                if (overlay && !visible) put("via", "overlay")
+                            })
+                        } else {
+                            postOpenNotification(entry)
+                            sendJson(client, 202, JSONObject().apply {
+                                put("opened", entry.name)
+                                put("slot", entry.slot)
+                                put("visible", false)
+                                put("needs_tap", true)
+                                put("note", "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
+                            })
+                        }
+                    }
                 }
             }
             // v0.1.85 (audit CODE-03): POST /upload TIDAK lagi
             // di sini — ditangani handleUpload() (streaming langsung
             // ke file, tanpa ByteArray+String+copyOf).
             method == "POST" && path == "/stage" -> {
-                // v0.1.56 (Opsi B): salin/pindah satu file kerja ke
-                // _inbox supaya bisa dilampirkan /prompt — staging yang
-                // tadinya cuma bisa lewat layar FM. toFolder DIKUNCI
-                // "_inbox": tidak ada jalan pintas antar-Space tanpa
-                // lewat _inbox. File yang sudah di _inbox = sudah
-                // ter-stage, langsung dikembalikan namanya.
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val space = req.optString("space", "")
-                val path = req.optString("path", "")
-                val move = req.optBoolean("move", false)
-                if (space.isBlank() || path.isBlank()) {
-                    sendJson(client, 400, JSONObject().put("error", "space + path wajib diisi"))
-                    return
-                }
-                val src = resolveFile(space, path, mustBeDir = false)
-                if (src == null || !src.isFile) {
-                    sendJson(client, 404, JSONObject().put("error", "file tidak ketemu: $path"))
-                    return
-                }
-                val inboxDir = FileStore.folderDir(ctx, "_inbox")
-                if (src.parentFile == inboxDir) {
-                    sendJson(client, 200, JSONObject().apply {
-                        put("staged", src.name)
-                        put("folder", "_inbox")
-                        put("size", src.length())
-                        put("moved", false)
-                        put("already_staged", true)
-                    })
-                    return
-                }
-                val staged = if (move) FileStore.move(ctx, src, "_inbox")
-                else FileStore.copy(ctx, src, "_inbox")
-                if (staged == null) {
-                    sendJson(client, 500, JSONObject().put("error", "gagal menyalin file ke _inbox"))
-                    return
-                }
-                sendJson(client, 200, JSONObject().apply {
-                    put("staged", staged.name)
-                    put("folder", "_inbox")
-                    put("size", staged.length())
-                    put("moved", move)
-                })
-            }
-            method == "POST" && path == "/delete" -> {
-                // v0.1.56: hapus satu file/folder kerja (audit §6.2 —
-                // _inbox menumpuk tanpa sapu; TIDAK ADA sapu otomatis,
-                // hapus hanya atas perintah eksplisit per file).
-                // Guard: resolveFile yang sama (allowlist folder +
-                // canonical path), dan root folder TIDAK BOLEH dihapus.
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val space = req.optString("space", "")
-                val path = req.optString("path", "")
-                if (space.isBlank() || path.isBlank()) {
-                    sendJson(client, 400, JSONObject().put("error", "space + path wajib diisi"))
-                    return
-                }
-                val target = resolveFile(space, path, mustBeDir = false)
-                if (target == null || !target.exists()) {
-                    sendJson(client, 404, JSONObject().put("error", "file tidak ketemu: $path"))
-                    return
-                }
-                val baseCanon = try {
-                    FileStore.folderDir(ctx, space).canonicalPath
-                } catch (_: Exception) {
-                    sendJson(client, 500, JSONObject().put("error", "gagal membaca folder"))
-                    return
-                }
-                val targetCanon = try {
-                    target.canonicalPath
-                } catch (_: Exception) {
-                    sendJson(client, 500, JSONObject().put("error", "gagal membaca file"))
-                    return
-                }
-                if (targetCanon == baseCanon) {
-                    sendJson(client, 400, JSONObject().put("error", "tidak boleh menghapus folder itu sendiri"))
-                    return
-                }
-                if (!FileStore.delete(ctx, target)) {
-                    sendJson(client, 500, JSONObject().put("error", "gagal menghapus: $path"))
-                    return
-                }
-                sendJson(client, 200, JSONObject().apply {
-                    put("deleted", target.name)
-                    put("space", space)
-                })
-            }
-            method == "POST" && path == "/prompt" -> {
-                // v0.1.38: kirim prompt (+ lampiran _inbox) ke chat
-                // Claude di satu Space. HANYA atas perintah eksplisit
-                // per kirim - tidak ada auto-kirim di mana pun.
-                // API menitipkan payload lewat intent extra;
-                // BrowserActivity (proses Space) yang mengeksekusi di
-                // WebView-nya sendiri, lalu menulis status ke file
-                // api-prompt-<suffix>.json (baca via /prompt-status).
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val slot = req.optInt("slot", -1)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                val text = req.optString("text", "")
-                if (text.isBlank() || text.length > 50000) {
-                    sendJson(client, 400, JSONObject().put("error", "teks kosong / terlalu panjang"))
-                    return
-                }
-                val url = req.optString("url", "").ifBlank { null }
-                // v0.1.40: nama Project tujuan (mis. "SSR CONTENT STUDIO").
-                // BrowserActivity menavigasi sendiri dari tombol kiri atas
-                // (sidebar) ke Project itu - user TIDAK perlu kirim URL.
-                val project = req.optString("project", "").ifBlank { null }
-                if (url != null && !url.startsWith("https://claude.ai/")) {
-                    sendJson(client, 400, JSONObject().put("error", "url harus https://claude.ai/..."))
-                    return
-                }
-                val files = mutableListOf<String>()
-                val filesArr = req.optJSONArray("files")
-                if (filesArr != null) {
-                    for (i in 0 until filesArr.length()) {
-                        val name = filesArr.optString(i, "")
-                        val f = resolveFile("_inbox", name, mustBeDir = false)
-                        if (f == null || !f.isFile) {
-                            sendJson(client, 404, JSONObject().put("error", "file _inbox tidak ketemu: $name"))
-                            return
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateStage(body) })
+                if (v == null) {
+                    legacyRouteStage(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val packed = rustOrNull {
+                        RustBridge.nativeApiStageExecute(rootPath(), f.optString("space", ""), f.optString("path", ""), f.optBoolean("move", false))
+                    }
+                    if (packed == null) {
+                        legacyRouteStage(client, method, path, query, body)
+                    } else if (!sendPackedJson(client, packed)) {
+                        // Rust sudah mengeksekusi; JANGAN jalankan ulang
+                        // legacy (copy ganda) — coba kirim 500 jujur.
+                        try {
+                            sendJson(client, 500, JSONObject().put("error", "internal error"))
+                        } catch (_: Throwable) {
                         }
-                        files.add(name)
                     }
                 }
-                val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writePromptStatus(suffix, "queued", "menunggu Space tampil")
-                val visible = appHasVisibleWindow()
-                val overlay = Settings.canDrawOverlays(ctx)
-                SpaceLauncher.open(
-                    ctx, entry,
-                    promptText = text, promptFiles = files,
-                    promptUrl = url, promptProject = project
-                )
-                // v0.1.42: gagal-jujur — bila payload tidak diambil
-                // Space dalam 60 detik, status jadi failed (jangan
-                // diam di "queued" seperti insiden 00:28-00:41).
-                watchPickup(suffix, "prompt", queuedAt, overlay)
-                if (visible || overlay) {
-                    sendJson(client, 202, JSONObject().apply {
-                        put("queued", entry.name)
-                        put("slot", entry.slot)
-                        put("files", org.json.JSONArray(files))
-                        put("visible", true)
-                        if (overlay && !visible) put("via", "overlay")
-                        put("status", "queued")
-                    })
-                } else {
-                    postOpenNotification(entry)
-                    sendJson(client, 202, JSONObject().apply {
-                        put("queued", entry.name)
-                        put("slot", entry.slot)
-                        put("files", org.json.JSONArray(files))
-                        put("visible", false)
-                        put("needs_tap", true)
-                        put("status", "queued")
-                        put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
-                    })
+            }
+            method == "POST" && path == "/delete" -> {
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateDelete(body) })
+                if (v == null) {
+                    legacyRouteDelete(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val packed = rustOrNull {
+                        RustBridge.nativeApiDeleteExecute(rootPath(), f.optString("space", ""), f.optString("path", ""))
+                    }
+                    if (packed == null) {
+                        legacyRouteDelete(client, method, path, query, body)
+                    } else if (!sendPackedJson(client, packed)) {
+                        // Rust sudah mengeksekusi; JANGAN jalankan ulang
+                        // legacy (hapus ganda) — coba kirim 500 jujur.
+                        try {
+                            sendJson(client, 500, JSONObject().put("error", "internal error"))
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+            method == "POST" && path == "/prompt" -> {
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidatePrompt(body, registryJson(), rootPath()) })
+                if (v == null) {
+                    legacyRoutePrompt(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val slot = f.optInt("slot", -1)
+                    val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+                    if (entry == null) {
+                        sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+                        return
+                    }
+                    val text = f.optString("text", "")
+                    val url = if (f.isNull("url")) null else f.optString("url", "")
+                    val project = if (f.isNull("project")) null else f.optString("project", "")
+                    val files = mutableListOf<String>()
+                    val filesArr = f.optJSONArray("files")
+                    if (filesArr != null) {
+                        for (i in 0 until filesArr.length()) files.add(filesArr.optString(i, ""))
+                    }
+                    val suffix = SpaceRegistry.suffixForSlot(slot)
+                    val queuedAt = writePromptStatus(suffix, "queued", "menunggu Space tampil")
+                    val visible = appHasVisibleWindow()
+                    val overlay = Settings.canDrawOverlays(ctx)
+                    SpaceLauncher.open(
+                        ctx, entry,
+                        promptText = text, promptFiles = files,
+                        promptUrl = url, promptProject = project
+                    )
+                    watchPickup(suffix, "prompt", queuedAt, overlay)
+                    val packed = rustOrNull {
+                        RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, JSONArray(files).toString())
+                    }
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        if (visible || overlay) {
+                            sendJson(client, 202, JSONObject().apply {
+                                put("queued", entry.name)
+                                put("slot", entry.slot)
+                                put("files", org.json.JSONArray(files))
+                                put("visible", true)
+                                if (overlay && !visible) put("via", "overlay")
+                                put("status", "queued")
+                            })
+                        } else {
+                            postOpenNotification(entry)
+                            sendJson(client, 202, JSONObject().apply {
+                                put("queued", entry.name)
+                                put("slot", entry.slot)
+                                put("files", org.json.JSONArray(files))
+                                put("visible", false)
+                                put("needs_tap", true)
+                                put("status", "queued")
+                                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+                            })
+                        }
+                    }
                 }
             }
             method == "GET" && path == "/prompt-status" -> {
@@ -988,6 +1333,7 @@ class ApiServer(private val ctx: Context) {
                 }
                 val suffix = SpaceRegistry.suffixForSlot(slot)
                 val f = java.io.File(ctx.filesDir, "api-prompt-$suffix.json")
+                if (sendPackedJson(client, rustOrNull { RustBridge.nativeApiStatusFileRead(if (f.exists()) f.readText() else null) })) return
                 if (!f.exists()) {
                     sendJson(client, 200, JSONObject().put("status", "none"))
                     return
@@ -999,73 +1345,57 @@ class ApiServer(private val ctx: Context) {
                 }
             }
             method == "POST" && path == "/tts" -> {
-                // v0.1.39-41: generate VO di AI Studio (Space 7) lewat API.
-                // HANYA atas perintah eksplisit per generate - tidak ada
-                // auto-generate. Payload lewat intent extra; AiStudio
-                // (proses Space) yang mengeksekusi di WebView-nya.
-                // Alur v0.1.41: Run
-                // settings -> kartu model -> Starred -> model TTS ->
-                // Create new dialog -> Style (format suara) -> Speaker
-                // (nama voice) -> naskah -> Run -> tunggu -> unduh
-                // (blob trap menyimpan wav ke folder aistudio).
-                // Status ditulis ke api-tts-<suffix>.json.
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val slot = req.optInt("slot", 7)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                val script = req.optString("script", "")
-                if (script.isBlank() || script.length > 50000) {
-                    sendJson(client, 400, JSONObject().put("error", "naskah kosong / terlalu panjang"))
-                    return
-                }
-                // voice = STYLE (teks "Describe the voice style"),
-                // BUKAN nama voice. Nama voice = speaker (Sadaltager).
-                val voice = req.optString("voice", "").ifBlank { DEFAULT_VOICE }
-                val model = req.optString("model", "").ifBlank { DEFAULT_TTS_MODEL }
-                val speaker = req.optString("speaker", "").ifBlank { DEFAULT_TTS_SPEAKER }
-                val url = req.optString("url", "").ifBlank { null }
-                if (url != null && !url.startsWith("https://aistudio.google.com/")) {
-                    sendJson(client, 400, JSONObject().put("error", "url harus https://aistudio.google.com/..."))
-                    return
-                }
-                val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writeTtsStatus(suffix, "queued", "menunggu Space tampil")
-                val visible = appHasVisibleWindow()
-                val overlay = Settings.canDrawOverlays(ctx)
-                SpaceLauncher.open(
-                    ctx, entry,
-                    ttsScript = script, ttsVoice = voice,
-                    ttsModel = model, ttsUrl = url,
-                    ttsSpeaker = speaker
-                )
-                // v0.1.42: gagal-jujur 60 detik (lihat /prompt).
-                watchPickup(suffix, "tts", queuedAt, overlay)
-                if (visible || overlay) {
-                    sendJson(client, 202, JSONObject().apply {
-                        put("queued", entry.name)
-                        put("slot", entry.slot)
-                        put("visible", true)
-                        if (overlay && !visible) put("via", "overlay")
-                        put("status", "queued")
-                    })
-                } else {
-                    postOpenNotification(entry)
-                    sendJson(client, 202, JSONObject().apply {
-                        put("queued", entry.name)
-                        put("slot", entry.slot)
-                        put("visible", false)
-                        put("needs_tap", true)
-                        put("status", "queued")
-                        put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
-                    })
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateTts(body, registryJson()) })
+                if (v == null) {
+                    legacyRouteTts(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val slot = f.optInt("slot", 7)
+                    val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+                    if (entry == null) {
+                        sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+                        return
+                    }
+                    val script = f.optString("script", "")
+                    val voice = f.optString("voice", "")
+                    val model = f.optString("model", "")
+                    val speaker = f.optString("speaker", "")
+                    val url = if (f.isNull("url")) null else f.optString("url", "")
+                    val suffix = SpaceRegistry.suffixForSlot(slot)
+                    val queuedAt = writeTtsStatus(suffix, "queued", "menunggu Space tampil")
+                    val visible = appHasVisibleWindow()
+                    val overlay = Settings.canDrawOverlays(ctx)
+                    SpaceLauncher.open(
+                        ctx, entry,
+                        ttsScript = script, ttsVoice = voice,
+                        ttsModel = model, ttsUrl = url,
+                        ttsSpeaker = speaker
+                    )
+                    watchPickup(suffix, "tts", queuedAt, overlay)
+                    val packed = rustOrNull {
+                        RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, null)
+                    }
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        if (visible || overlay) {
+                            sendJson(client, 202, JSONObject().apply {
+                                put("queued", entry.name)
+                                put("slot", entry.slot)
+                                put("visible", true)
+                                if (overlay && !visible) put("via", "overlay")
+                                put("status", "queued")
+                            })
+                        } else {
+                            postOpenNotification(entry)
+                            sendJson(client, 202, JSONObject().apply {
+                                put("queued", entry.name)
+                                put("slot", entry.slot)
+                                put("visible", false)
+                                put("needs_tap", true)
+                                put("status", "queued")
+                                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+                            })
+                        }
+                    }
                 }
             }
             method == "GET" && path == "/tts-status" -> {
@@ -1077,6 +1407,7 @@ class ApiServer(private val ctx: Context) {
                 }
                 val suffix = SpaceRegistry.suffixForSlot(slot)
                 val f = java.io.File(ctx.filesDir, "api-tts-$suffix.json")
+                if (sendPackedJson(client, rustOrNull { RustBridge.nativeApiStatusFileRead(if (f.exists()) f.readText() else null) })) return
                 if (!f.exists()) {
                     sendJson(client, 200, JSONObject().put("status", "none"))
                     return
@@ -1088,68 +1419,51 @@ class ApiServer(private val ctx: Context) {
                 }
             }
             method == "POST" && path == "/tts-record" -> {
-                // v0.1.83: rekam manual audio yang SEDANG di player AI
-                // Studio tanpa regenerasi — untuk audio yang terjebak
-                // di player karena tombol unduh UI baru mati.
-                // Payload lewat intent extra
-                // (EXTRA_API_TTS_RECORD_FILE); BrowserActivity
-                // (proses Space) merekam via MediaRecorder (WebM)
-                // lalu menulis status ke
-                // api-ttsrecord-<suffix>.json (baca via
-                // /tts-record-status). Jawaban 202 ASINKRON: rekaman
-                // butuh durasi audio + 15 dtk — HTTP tidak menunggu
-                // SIMPAN; nama + ukuran final ada di status "done".
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val slot = req.optInt("slot", 7)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                // HANYA slot AI Studio (berbasis host, bukan nomor
-                // slot) — slot lain dijawab 400 jujur.
-                val ownHost = try {
-                    android.net.Uri.parse(entry.url).host ?: ""
-                } catch (_: Exception) {
-                    ""
-                }
-                if (ownHost != "aistudio.google.com") {
-                    sendJson(client, 400, JSONObject().put("error", "slot $slot bukan AI Studio (host: $ownHost)"))
-                    return
-                }
-                val file = sanitizeRecordFileName(req.optString("file", ""), slot)
-                val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writeTtsRecordStatus(suffix, "queued", "menunggu Space tampil", file)
-                val visible = appHasVisibleWindow()
-                val overlay = Settings.canDrawOverlays(ctx)
-                SpaceLauncher.open(ctx, entry, ttsRecordFile = file)
-                watchPickup(suffix, "ttsrecord", queuedAt, overlay)
-                if (visible || overlay) {
-                    sendJson(client, 202, JSONObject().apply {
-                        put("recording", true)
-                        put("slot", entry.slot)
-                        put("file", file)
-                        put("visible", true)
-                        if (overlay && !visible) put("via", "overlay")
-                        put("status", "queued")
-                        put("note", "rekaman berjalan di Space — cek /tts-record-status untuk nama + ukuran final")
-                    })
-                } else {
-                    postOpenNotification(entry)
-                    sendJson(client, 202, JSONObject().apply {
-                        put("recording", true)
-                        put("slot", entry.slot)
-                        put("file", file)
-                        put("visible", false)
-                        put("needs_tap", true)
-                        put("status", "queued")
-                        put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
-                    })
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateTtsRecord(body, registryJson(), System.currentTimeMillis()) })
+                if (v == null) {
+                    legacyRouteTtsRecord(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val slot = f.optInt("slot", 7)
+                    val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+                    if (entry == null) {
+                        sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+                        return
+                    }
+                    val file = f.optString("file", "")
+                    val suffix = SpaceRegistry.suffixForSlot(slot)
+                    val queuedAt = writeTtsRecordStatus(suffix, "queued", "menunggu Space tampil", file)
+                    val visible = appHasVisibleWindow()
+                    val overlay = Settings.canDrawOverlays(ctx)
+                    SpaceLauncher.open(ctx, entry, ttsRecordFile = file)
+                    watchPickup(suffix, "ttsrecord", queuedAt, overlay)
+                    val packed = rustOrNull {
+                        RustBridge.nativeApiTtsRecordResponse(slot, file, visible, overlay)
+                    }
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        if (visible || overlay) {
+                            sendJson(client, 202, JSONObject().apply {
+                                put("recording", true)
+                                put("slot", entry.slot)
+                                put("file", file)
+                                put("visible", true)
+                                if (overlay && !visible) put("via", "overlay")
+                                put("status", "queued")
+                                put("note", "rekaman berjalan di Space — cek /tts-record-status untuk nama + ukuran final")
+                            })
+                        } else {
+                            postOpenNotification(entry)
+                            sendJson(client, 202, JSONObject().apply {
+                                put("recording", true)
+                                put("slot", entry.slot)
+                                put("file", file)
+                                put("visible", false)
+                                put("needs_tap", true)
+                                put("status", "queued")
+                                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+                            })
+                        }
+                    }
                 }
             }
             method == "GET" && path == "/tts-record-status" -> {
@@ -1161,6 +1475,7 @@ class ApiServer(private val ctx: Context) {
                 }
                 val suffix = SpaceRegistry.suffixForSlot(slot)
                 val f = java.io.File(ctx.filesDir, "api-ttsrecord-$suffix.json")
+                if (sendPackedJson(client, rustOrNull { RustBridge.nativeApiStatusFileRead(if (f.exists()) f.readText() else null) })) return
                 if (!f.exists()) {
                     sendJson(client, 200, JSONObject().put("status", "none"))
                     return
@@ -1172,105 +1487,61 @@ class ApiServer(private val ctx: Context) {
                 }
             }
             method == "POST" && path == "/studio" -> {
-                // v0.1.60: eksekutor YouTube Studio — baca dasbor /
-                // daftar Content / upload + jadwalkan video. HANYA atas
-                // perintah eksplisit per tugas - tidak ada auto-upload.
-                // Aturan host: slot HARUS milik Space yang entry.url-nya
-                // berhost studio.youtube.com (berbasis host, BUKAN
-                // nomor slot). Payload lewat intent extra;
-                // BrowserActivity (proses Space) yang mengeksekusi di
-                // WebView-nya, lalu menulis status ke file
-                // api-studio-<suffix>.json (baca via /studio-status).
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val slot = req.optInt("slot", -1)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                val ownHost = try {
-                    android.net.Uri.parse(entry.url).host ?: ""
-                } catch (_: Exception) {
-                    ""
-                }
-                if (ownHost != "studio.youtube.com") {
-                    sendJson(client, 400, JSONObject().put("error", "Space ini bukan YouTube Studio"))
-                    return
-                }
-                val action = req.optString("action", "")
-                if (action != "dashboard" && action != "videos" && action != "upload") {
-                    sendJson(client, 400, JSONObject().put("error", "action harus dashboard / videos / upload"))
-                    return
-                }
-                var file: String? = null
-                var title = ""
-                var description = ""
-                var schedule = "now"
-                if (action == "upload") {
-                    file = req.optString("file", "")
-                    if (file.isNullOrBlank()) {
-                        sendJson(client, 400, JSONObject().put("error", "file wajib diisi (nama file di _inbox)"))
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateStudio(body, registryJson(), rootPath()) })
+                if (v == null) {
+                    legacyRouteStudio(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val slot = f.optInt("slot", -1)
+                    val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+                    if (entry == null) {
+                        sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
                         return
                     }
-                    val f = resolveFile("_inbox", file, mustBeDir = false)
-                    if (f == null || !f.isFile) {
-                        sendJson(client, 404, JSONObject().put("error", "file _inbox tidak ketemu: $file"))
-                        return
+                    val action = f.optString("action", "")
+                    val isUpload = action == "upload"
+                    val file = if (isUpload && !f.isNull("file")) f.optString("file", "") else null
+                    val title = if (isUpload) f.optString("title", "") else null
+                    val description = if (isUpload) f.optString("description", "") else null
+                    val schedule = if (isUpload) f.optString("schedule", "now") else null
+                    val suffix = SpaceRegistry.suffixForSlot(slot)
+                    val queuedAt = writeStudioStatus(suffix, "queued", "menunggu Space tampil")
+                    val visible = appHasVisibleWindow()
+                    val overlay = Settings.canDrawOverlays(ctx)
+                    SpaceLauncher.open(
+                        ctx, entry,
+                        studioAction = action, studioFile = file,
+                        studioTitle = title,
+                        studioDescription = description,
+                        studioSchedule = schedule
+                    )
+                    watchPickup(suffix, "studio", queuedAt, overlay)
+                    val packed = rustOrNull {
+                        RustBridge.nativeApiStudioResponse(entry.name, slot, action, visible, overlay)
                     }
-                    title = req.optString("title", "")
-                    if (title.isBlank() || title.length > 100) {
-                        sendJson(client, 400, JSONObject().put("error", "title wajib diisi (maks 100 karakter)"))
-                        return
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        if (visible || overlay) {
+                            sendJson(client, 202, JSONObject().apply {
+                                put("queued", entry.name)
+                                put("slot", entry.slot)
+                                put("action", action)
+                                put("visible", true)
+                                if (overlay && !visible) put("via", "overlay")
+                                put("status", "queued")
+                            })
+                        } else {
+                            postOpenNotification(entry)
+                            sendJson(client, 202, JSONObject().apply {
+                                put("queued", entry.name)
+                                put("slot", entry.slot)
+                                put("action", action)
+                                put("visible", false)
+                                put("needs_tap", true)
+                                put("status", "queued")
+                                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+                            })
+                        }
                     }
-                    description = req.optString("description", "")
-                    if (description.length > 5000) {
-                        sendJson(client, 400, JSONObject().put("error", "description terlalu panjang (maks 5000)"))
-                        return
-                    }
-                    schedule = req.optString("schedule", "now").ifBlank { "now" }
-                    if (schedule != "now" && !Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$").matches(schedule)) {
-                        sendJson(client, 400, JSONObject().put("error", "schedule harus 'now' atau 'YYYY-MM-DD HH:MM'"))
-                        return
-                    }
-                }
-                val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writeStudioStatus(suffix, "queued", "menunggu Space tampil")
-                val visible = appHasVisibleWindow()
-                val overlay = Settings.canDrawOverlays(ctx)
-                SpaceLauncher.open(
-                    ctx, entry,
-                    studioAction = action, studioFile = file,
-                    studioTitle = if (action == "upload") title else null,
-                    studioDescription = if (action == "upload") description else null,
-                    studioSchedule = if (action == "upload") schedule else null
-                )
-                // v0.1.42: gagal-jujur 60 detik (lihat /prompt).
-                watchPickup(suffix, "studio", queuedAt, overlay)
-                if (visible || overlay) {
-                    sendJson(client, 202, JSONObject().apply {
-                        put("queued", entry.name)
-                        put("slot", entry.slot)
-                        put("action", action)
-                        put("visible", true)
-                        if (overlay && !visible) put("via", "overlay")
-                        put("status", "queued")
-                    })
-                } else {
-                    postOpenNotification(entry)
-                    sendJson(client, 202, JSONObject().apply {
-                        put("queued", entry.name)
-                        put("slot", entry.slot)
-                        put("action", action)
-                        put("visible", false)
-                        put("needs_tap", true)
-                        put("status", "queued")
-                        put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
-                    })
                 }
             }
             method == "GET" && path == "/studio-status" -> {
@@ -1282,6 +1553,7 @@ class ApiServer(private val ctx: Context) {
                 }
                 val suffix = SpaceRegistry.suffixForSlot(slot)
                 val f = java.io.File(ctx.filesDir, "api-studio-$suffix.json")
+                if (sendPackedJson(client, rustOrNull { RustBridge.nativeApiStatusFileRead(if (f.exists()) f.readText() else null) })) return
                 if (!f.exists()) {
                     sendJson(client, 200, JSONObject().put("status", "none"))
                     return
@@ -1309,6 +1581,7 @@ class ApiServer(private val ctx: Context) {
                 }
                 val suffix = SpaceRegistry.suffixForSlot(slot)
                 val f = java.io.File(ctx.filesDir, "api-page-$suffix.json")
+                if (sendPackedJson(client, rustOrNull { RustBridge.nativeApiPageEnrich(if (f.exists()) f.readText() else null, System.currentTimeMillis()) })) return
                 if (!f.exists()) {
                     sendJson(client, 200, JSONObject().put("status", "none"))
                     return
@@ -1324,84 +1597,67 @@ class ApiServer(private val ctx: Context) {
                 }
             }
             method == "POST" && path == "/navigate" -> {
-                // v0.1.52: muat URL di Space (mis. balik ke chat
-                // produksi yang tadi ke-reset ke home). Host URL HARUS
-                // sama dengan situs Space itu (claude.ai untuk Space
-                // Claude, aistudio.google.com untuk AI Studio) — URL
-                // ke situs lain DITOLAK.
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
-                }
-                val slot = req.optInt("slot", -1)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                val url = req.optString("url", "")
-                val wantHost = try {
-                    android.net.Uri.parse(url).host ?: ""
-                } catch (_: Exception) {
-                    ""
-                }
-                val ownHost = try {
-                    android.net.Uri.parse(entry.url).host ?: ""
-                } catch (_: Exception) {
-                    ""
-                }
-                if (!url.startsWith("https://") || wantHost.isEmpty() || wantHost != ownHost) {
-                    sendJson(client, 400, JSONObject().put("error", "url harus https://<situs Space ini>/..."))
-                    return
-                }
-                val visible = appHasVisibleWindow()
-                val overlay = Settings.canDrawOverlays(ctx)
-                SpaceLauncher.open(ctx, entry, navigateUrl = url)
-                if (visible || overlay) {
-                    sendJson(client, 200, JSONObject().apply {
-                        put("navigated", entry.name)
-                        put("slot", entry.slot)
-                        put("url", url)
-                        put("visible", true)
-                        if (overlay && !visible) put("via", "overlay")
-                    })
-                } else {
-                    postOpenNotification(entry)
-                    sendJson(client, 202, JSONObject().apply {
-                        put("navigated", entry.name)
-                        put("slot", entry.slot)
-                        put("url", url)
-                        put("visible", false)
-                        put("needs_tap", true)
-                        put("note", "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
-                    })
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateNavigate(body, registryJson()) })
+                if (v == null) {
+                    legacyRouteNavigate(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val slot = f.optInt("slot", -1)
+                    val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+                    if (entry == null) {
+                        sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+                        return
+                    }
+                    val url = f.optString("url", "")
+                    val visible = appHasVisibleWindow()
+                    val overlay = Settings.canDrawOverlays(ctx)
+                    SpaceLauncher.open(ctx, entry, navigateUrl = url)
+                    val packed = rustOrNull {
+                        RustBridge.nativeApiNavigateResponse(entry.name, slot, url, visible, overlay)
+                    }
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        if (visible || overlay) {
+                            sendJson(client, 200, JSONObject().apply {
+                                put("navigated", entry.name)
+                                put("slot", entry.slot)
+                                put("url", url)
+                                put("visible", true)
+                                if (overlay && !visible) put("via", "overlay")
+                            })
+                        } else {
+                            postOpenNotification(entry)
+                            sendJson(client, 202, JSONObject().apply {
+                                put("navigated", entry.name)
+                                put("slot", entry.slot)
+                                put("url", url)
+                                put("visible", false)
+                                put("needs_tap", true)
+                                put("note", "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
+                            })
+                        }
+                    }
                 }
             }
             method == "POST" && path == "/freeze" -> {
-                // v0.1.85 (audit F-API-04): JSON rusak -> 400
-                // "body bukan JSON", sama seperti rute lain (dulu 500).
-                val req = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
-                    return
+                val v = parseValidation(rustOrNull { RustBridge.nativeApiValidateFreeze(body, registryJson()) })
+                if (v == null) {
+                    legacyRouteFreeze(client, method, path, query, body)
+                } else if (!sendValidationError(client, v)) {
+                    val f = v.fields!!
+                    val slot = f.optInt("slot", -1)
+                    val frozen = f.optBoolean("frozen", false)
+                    LiveFreeze.setFrozen(ctx, SpaceRegistry.suffixForSlot(slot), frozen)
+                    val packed = rustOrNull { RustBridge.nativeApiFreezeResponse(slot, frozen) }
+                    if (packed == null || !sendPackedJson(client, packed)) {
+                        sendJson(client, 200, JSONObject().apply {
+                            put("slot", slot)
+                            put("frozen", frozen)
+                        })
+                    }
                 }
-                val slot = req.optInt("slot", -1)
-                val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
-                if (entry == null) {
-                    sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
-                    return
-                }
-                val frozen = req.optBoolean("frozen", false)
-                LiveFreeze.setFrozen(ctx, SpaceRegistry.suffixForSlot(slot), frozen)
-                sendJson(client, 200, JSONObject().apply {
-                    put("slot", slot)
-                    put("frozen", frozen)
-                })
             }
             method == "GET" && path == "/files" -> {
+                if (sendPackedJson(client, rustOrNull { RustBridge.nativeApiFilesResponse(rootPath(), query["space"] ?: "", query["path"] ?: "") })) return
                 val file = resolveFile(query["space"], query["path"], mustBeDir = true)
                 if (file == null) {
                     sendJson(client, 404, JSONObject().put("error", "folder tidak ketemu"))
@@ -1419,6 +1675,39 @@ class ApiServer(private val ctx: Context) {
                 sendJson(client, 200, JSONObject().put("entries", arr))
             }
             method == "GET" && path == "/download" -> {
+                // Fase 2: head (resolve + mime + disposition) dari Rust;
+                // streaming byte tetap Kotlin (64 KB per chunk).
+                val dlEnv = rustOrNull {
+                    RustBridge.nativeApiDownloadHead(rootPath(), query["space"] ?: "", query["path"] ?: "")
+                }?.let { try { JSONObject(it) } catch (_: Throwable) { null } }
+                if (dlEnv != null) {
+                    if (!dlEnv.optBoolean("ok", false)) {
+                        sendJson(client, dlEnv.optInt("code", 404), JSONObject().put("error", dlEnv.optString("message", "file tidak ketemu")))
+                        return
+                    }
+                    val dlFile = File(dlEnv.optString("path", ""))
+                    val dlOut = client.getOutputStream()
+                    val dlHead = "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: ${dlEnv.optString("mime", "application/octet-stream")}\r\n" +
+                        "Content-Disposition: ${dlEnv.optString("disposition", "")}\r\n" +
+                        "Content-Length: ${dlEnv.optLong("size", 0L)}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    dlOut.write(dlHead.toByteArray(Charsets.US_ASCII))
+                    dlOut.flush()
+                    dlFile.inputStream().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            dlOut.write(buf, 0, n)
+                        }
+                    }
+                    dlOut.flush()
+                    // /download menulis balasan mentah (bukan send()) —
+                    // tulis baris log auditnya langsung di sini.
+                    logApiRequest(method, path, 200, client)
+                    return
+                }
                 val file = resolveFile(query["space"], query["path"], mustBeDir = false)
                 if (file == null || !file.isFile) {
                     sendJson(client, 404, JSONObject().put("error", "file tidak ketemu"))
@@ -1459,6 +1748,14 @@ class ApiServer(private val ctx: Context) {
             }
             method == "GET" && path == "/thumb" -> {
                 val suffix = query["space"] ?: ""
+                // Fase 2: path thumbnail dari Rust (suffix dikenal +
+                // containment _live + file ada); null -> legacy di bawah.
+                val thumbFile = rustOrNull { RustBridge.nativeApiThumbPath(rootPath(), suffix) }
+                    ?.let { File(it) }
+                if (thumbFile != null) {
+                    send(client, 200, "image/jpeg", thumbFile.readBytes())
+                    return
+                }
                 // v0.1.75 (audit #5): suffix HARUS salah satu suffix
                 // Space yang dikenal — "../" tidak bisa keluar.
                 val validSuffixes = (1..10).map { SpaceRegistry.suffixForSlot(it) }.toSet()
@@ -1495,11 +1792,668 @@ class ApiServer(private val ctx: Context) {
         }
     }
 
+    // Rute /guard versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteGuard(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.78: test hook — paksa shed SATU slot (supaya
+        // live test tidak perlu menunggu RAM benar-benar
+        // kritis). Auth Bearer sama seperti POST lain (dicek
+        // di handle() sebelum route). v0.1.79:
+        // sendShedBroadcast juga menulis marker pending —
+        // tick guard menghitungnya ke shed_count (≤1 tick).
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val action = req.optString("action", "")
+        if (action != "shed") {
+            sendJson(client, 400, JSONObject().put("error", "action tidak dikenal: $action"))
+            return
+        }
+        val slot = req.optInt("slot", -1)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        // v0.1.85 (audit F-API-02): balasan HARUS melaporkan
+        // HASIL, bukan cuma "terkirim" — shed ke target mati
+        // / foreground tidak pernah mendarat tapi dulu
+        // dilaporkan sent:true. Target mati / foreground
+        // DITOLAK di sini (broadcast tidak dikirim, jadi
+        // shed_count tidak naik untuk shed yang mustahil);
+        // penolakan dicatat lewat marker supaya tick guard
+        // menaikkan shed_refused_count.
+        val suffix = SpaceRegistry.suffixForSlot(slot)
+        when (shedTargetState(slot, suffix)) {
+            "foreground" -> {
+                WatchdogGuardService.writeShedRefusedMarker(ctx, slot, "foreground-refused")
+                sendJson(client, 200, JSONObject().apply {
+                    put("action", "shed")
+                    put("slot", slot)
+                    put("sent", false)
+                    put("landed", false)
+                    put("reason", "foreground-refused")
+                })
+            }
+            "dead" -> {
+                WatchdogGuardService.writeShedRefusedMarker(ctx, slot, "dead-activity")
+                sendJson(client, 200, JSONObject().apply {
+                    put("action", "shed")
+                    put("slot", slot)
+                    put("sent", false)
+                    put("landed", false)
+                    put("reason", "dead-activity")
+                })
+            }
+            "already-shed" -> {
+                sendJson(client, 200, JSONObject().apply {
+                    put("action", "shed")
+                    put("slot", slot)
+                    put("sent", false)
+                    put("landed", true)
+                    put("reason", "confirmed")
+                })
+            }
+            else -> {
+                WatchdogGuardService.sendShedBroadcast(ctx, slot)
+                sendJson(client, 200, JSONObject().apply {
+                    put("action", "shed")
+                    put("slot", slot)
+                    put("sent", true)
+                    put("landed", "unknown")
+                    put("reason", "sent-awaiting-confirmation")
+                })
+            }
+        }
+    }
+
+    // Rute /open versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteOpen(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.85 (audit F-API-04): JSON rusak -> 400
+        // "body bukan JSON", sama seperti rute lain (dulu 500).
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val slot = req.optInt("slot", -1)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        // v0.1.37: JUJUR soal tampil. Android (BAL) melarang
+        // service di background menarik activity ke depan:
+        // Space ke-launch tapi task-nya visible=false (insiden
+        // 19 Nov 20:28, Space 3). Jadi: launch tetap jalan
+        // (pemanasan WebView), tapi balasan beda menurut
+        // keadaan app — foreground = langsung tampil,
+        // background = notifikasi-tap.
+        // v0.1.42: izin SYSTEM_ALERT_WINDOW ("tampil di atas
+        // aplikasi lain") MEMBEBASKAN launch dari BAL — app
+        // pemegang izin boleh menarik activity ke depan dari
+        // background. Jadi overlay == tampil (tanpa ketuk).
+        val visible = appHasVisibleWindow()
+        val overlay = Settings.canDrawOverlays(ctx)
+        SpaceLauncher.open(
+            ctx, entry,
+            clearData = req.optBoolean("clearData", false),
+            splitWith = if (req.has("splitWith")) req.optInt("splitWith") else null
+        )
+        // v0.1.78: Space dibawa ke depan (app foreground) —
+        // promosikan semua service guard ke foreground selagi
+        // legal (startForeground dari background ditolak).
+        try {
+            GuardPromoter.promoteAll(ctx)
+        } catch (_: Exception) {
+        }
+        if (visible || overlay) {
+            sendJson(client, 200, JSONObject().apply {
+                put("opened", entry.name)
+                put("slot", entry.slot)
+                put("visible", true)
+                if (overlay && !visible) put("via", "overlay")
+            })
+        } else {
+            postOpenNotification(entry)
+            sendJson(client, 202, JSONObject().apply {
+                put("opened", entry.name)
+                put("slot", entry.slot)
+                put("visible", false)
+                put("needs_tap", true)
+                put("note", "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
+            })
+        }
+    }
+
+    // Rute /stage versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteStage(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.56 (Opsi B): salin/pindah satu file kerja ke
+        // _inbox supaya bisa dilampirkan /prompt — staging yang
+        // tadinya cuma bisa lewat layar FM. toFolder DIKUNCI
+        // "_inbox": tidak ada jalan pintas antar-Space tanpa
+        // lewat _inbox. File yang sudah di _inbox = sudah
+        // ter-stage, langsung dikembalikan namanya.
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val space = req.optString("space", "")
+        val path = req.optString("path", "")
+        val move = req.optBoolean("move", false)
+        if (space.isBlank() || path.isBlank()) {
+            sendJson(client, 400, JSONObject().put("error", "space + path wajib diisi"))
+            return
+        }
+        val src = resolveFile(space, path, mustBeDir = false)
+        if (src == null || !src.isFile) {
+            sendJson(client, 404, JSONObject().put("error", "file tidak ketemu: $path"))
+            return
+        }
+        val inboxDir = FileStore.folderDir(ctx, "_inbox")
+        if (src.parentFile == inboxDir) {
+            sendJson(client, 200, JSONObject().apply {
+                put("staged", src.name)
+                put("folder", "_inbox")
+                put("size", src.length())
+                put("moved", false)
+                put("already_staged", true)
+            })
+            return
+        }
+        val staged = if (move) FileStore.move(ctx, src, "_inbox")
+        else FileStore.copy(ctx, src, "_inbox")
+        if (staged == null) {
+            sendJson(client, 500, JSONObject().put("error", "gagal menyalin file ke _inbox"))
+            return
+        }
+        sendJson(client, 200, JSONObject().apply {
+            put("staged", staged.name)
+            put("folder", "_inbox")
+            put("size", staged.length())
+            put("moved", move)
+        })
+    }
+
+    // Rute /delete versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteDelete(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.56: hapus satu file/folder kerja (audit §6.2 —
+        // _inbox menumpuk tanpa sapu; TIDAK ADA sapu otomatis,
+        // hapus hanya atas perintah eksplisit per file).
+        // Guard: resolveFile yang sama (allowlist folder +
+        // canonical path), dan root folder TIDAK BOLEH dihapus.
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val space = req.optString("space", "")
+        val path = req.optString("path", "")
+        if (space.isBlank() || path.isBlank()) {
+            sendJson(client, 400, JSONObject().put("error", "space + path wajib diisi"))
+            return
+        }
+        val target = resolveFile(space, path, mustBeDir = false)
+        if (target == null || !target.exists()) {
+            sendJson(client, 404, JSONObject().put("error", "file tidak ketemu: $path"))
+            return
+        }
+        val baseCanon = try {
+            FileStore.folderDir(ctx, space).canonicalPath
+        } catch (_: Exception) {
+            sendJson(client, 500, JSONObject().put("error", "gagal membaca folder"))
+            return
+        }
+        val targetCanon = try {
+            target.canonicalPath
+        } catch (_: Exception) {
+            sendJson(client, 500, JSONObject().put("error", "gagal membaca file"))
+            return
+        }
+        if (targetCanon == baseCanon) {
+            sendJson(client, 400, JSONObject().put("error", "tidak boleh menghapus folder itu sendiri"))
+            return
+        }
+        if (!FileStore.delete(ctx, target)) {
+            sendJson(client, 500, JSONObject().put("error", "gagal menghapus: $path"))
+            return
+        }
+        sendJson(client, 200, JSONObject().apply {
+            put("deleted", target.name)
+            put("space", space)
+        })
+    }
+
+    // Rute /prompt versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRoutePrompt(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.38: kirim prompt (+ lampiran _inbox) ke chat
+        // Claude di satu Space. HANYA atas perintah eksplisit
+        // per kirim - tidak ada auto-kirim di mana pun.
+        // API menitipkan payload lewat intent extra;
+        // BrowserActivity (proses Space) yang mengeksekusi di
+        // WebView-nya sendiri, lalu menulis status ke file
+        // api-prompt-<suffix>.json (baca via /prompt-status).
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val slot = req.optInt("slot", -1)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        val text = req.optString("text", "")
+        if (text.isBlank() || text.length > 50000) {
+            sendJson(client, 400, JSONObject().put("error", "teks kosong / terlalu panjang"))
+            return
+        }
+        val url = req.optString("url", "").ifBlank { null }
+        // v0.1.40: nama Project tujuan (mis. "SSR CONTENT STUDIO").
+        // BrowserActivity menavigasi sendiri dari tombol kiri atas
+        // (sidebar) ke Project itu - user TIDAK perlu kirim URL.
+        val project = req.optString("project", "").ifBlank { null }
+        if (url != null && !url.startsWith("https://claude.ai/")) {
+            sendJson(client, 400, JSONObject().put("error", "url harus https://claude.ai/..."))
+            return
+        }
+        val files = mutableListOf<String>()
+        val filesArr = req.optJSONArray("files")
+        if (filesArr != null) {
+            for (i in 0 until filesArr.length()) {
+                val name = filesArr.optString(i, "")
+                val f = resolveFile("_inbox", name, mustBeDir = false)
+                if (f == null || !f.isFile) {
+                    sendJson(client, 404, JSONObject().put("error", "file _inbox tidak ketemu: $name"))
+                    return
+                }
+                files.add(name)
+            }
+        }
+        val suffix = SpaceRegistry.suffixForSlot(slot)
+        val queuedAt = writePromptStatus(suffix, "queued", "menunggu Space tampil")
+        val visible = appHasVisibleWindow()
+        val overlay = Settings.canDrawOverlays(ctx)
+        SpaceLauncher.open(
+            ctx, entry,
+            promptText = text, promptFiles = files,
+            promptUrl = url, promptProject = project
+        )
+        // v0.1.42: gagal-jujur — bila payload tidak diambil
+        // Space dalam 60 detik, status jadi failed (jangan
+        // diam di "queued" seperti insiden 00:28-00:41).
+        watchPickup(suffix, "prompt", queuedAt, overlay)
+        if (visible || overlay) {
+            sendJson(client, 202, JSONObject().apply {
+                put("queued", entry.name)
+                put("slot", entry.slot)
+                put("files", org.json.JSONArray(files))
+                put("visible", true)
+                if (overlay && !visible) put("via", "overlay")
+                put("status", "queued")
+            })
+        } else {
+            postOpenNotification(entry)
+            sendJson(client, 202, JSONObject().apply {
+                put("queued", entry.name)
+                put("slot", entry.slot)
+                put("files", org.json.JSONArray(files))
+                put("visible", false)
+                put("needs_tap", true)
+                put("status", "queued")
+                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+            })
+        }
+    }
+
+    // Rute /tts versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteTts(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.39-41: generate VO di AI Studio (Space 7) lewat API.
+        // HANYA atas perintah eksplisit per generate - tidak ada
+        // auto-generate. Payload lewat intent extra; AiStudio
+        // (proses Space) yang mengeksekusi di WebView-nya.
+        // Alur v0.1.41: Run
+        // settings -> kartu model -> Starred -> model TTS ->
+        // Create new dialog -> Style (format suara) -> Speaker
+        // (nama voice) -> naskah -> Run -> tunggu -> unduh
+        // (blob trap menyimpan wav ke folder aistudio).
+        // Status ditulis ke api-tts-<suffix>.json.
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val slot = req.optInt("slot", 7)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        val script = req.optString("script", "")
+        if (script.isBlank() || script.length > 50000) {
+            sendJson(client, 400, JSONObject().put("error", "naskah kosong / terlalu panjang"))
+            return
+        }
+        // voice = STYLE (teks "Describe the voice style"),
+        // BUKAN nama voice. Nama voice = speaker (Sadaltager).
+        val voice = req.optString("voice", "").ifBlank { DEFAULT_VOICE }
+        val model = req.optString("model", "").ifBlank { DEFAULT_TTS_MODEL }
+        val speaker = req.optString("speaker", "").ifBlank { DEFAULT_TTS_SPEAKER }
+        val url = req.optString("url", "").ifBlank { null }
+        if (url != null && !url.startsWith("https://aistudio.google.com/")) {
+            sendJson(client, 400, JSONObject().put("error", "url harus https://aistudio.google.com/..."))
+            return
+        }
+        val suffix = SpaceRegistry.suffixForSlot(slot)
+        val queuedAt = writeTtsStatus(suffix, "queued", "menunggu Space tampil")
+        val visible = appHasVisibleWindow()
+        val overlay = Settings.canDrawOverlays(ctx)
+        SpaceLauncher.open(
+            ctx, entry,
+            ttsScript = script, ttsVoice = voice,
+            ttsModel = model, ttsUrl = url,
+            ttsSpeaker = speaker
+        )
+        // v0.1.42: gagal-jujur 60 detik (lihat /prompt).
+        watchPickup(suffix, "tts", queuedAt, overlay)
+        if (visible || overlay) {
+            sendJson(client, 202, JSONObject().apply {
+                put("queued", entry.name)
+                put("slot", entry.slot)
+                put("visible", true)
+                if (overlay && !visible) put("via", "overlay")
+                put("status", "queued")
+            })
+        } else {
+            postOpenNotification(entry)
+            sendJson(client, 202, JSONObject().apply {
+                put("queued", entry.name)
+                put("slot", entry.slot)
+                put("visible", false)
+                put("needs_tap", true)
+                put("status", "queued")
+                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+            })
+        }
+    }
+
+    // Rute /tts-record versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteTtsRecord(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.83: rekam manual audio yang SEDANG di player AI
+        // Studio tanpa regenerasi — untuk audio yang terjebak
+        // di player karena tombol unduh UI baru mati.
+        // Payload lewat intent extra
+        // (EXTRA_API_TTS_RECORD_FILE); BrowserActivity
+        // (proses Space) merekam via MediaRecorder (WebM)
+        // lalu menulis status ke
+        // api-ttsrecord-<suffix>.json (baca via
+        // /tts-record-status). Jawaban 202 ASINKRON: rekaman
+        // butuh durasi audio + 15 dtk — HTTP tidak menunggu
+        // SIMPAN; nama + ukuran final ada di status "done".
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val slot = req.optInt("slot", 7)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        // HANYA slot AI Studio (berbasis host, bukan nomor
+        // slot) — slot lain dijawab 400 jujur.
+        val ownHost = try {
+            android.net.Uri.parse(entry.url).host ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        if (ownHost != "aistudio.google.com") {
+            sendJson(client, 400, JSONObject().put("error", "slot $slot bukan AI Studio (host: $ownHost)"))
+            return
+        }
+        val file = sanitizeRecordFileName(req.optString("file", ""), slot)
+        val suffix = SpaceRegistry.suffixForSlot(slot)
+        val queuedAt = writeTtsRecordStatus(suffix, "queued", "menunggu Space tampil", file)
+        val visible = appHasVisibleWindow()
+        val overlay = Settings.canDrawOverlays(ctx)
+        SpaceLauncher.open(ctx, entry, ttsRecordFile = file)
+        watchPickup(suffix, "ttsrecord", queuedAt, overlay)
+        if (visible || overlay) {
+            sendJson(client, 202, JSONObject().apply {
+                put("recording", true)
+                put("slot", entry.slot)
+                put("file", file)
+                put("visible", true)
+                if (overlay && !visible) put("via", "overlay")
+                put("status", "queued")
+                put("note", "rekaman berjalan di Space — cek /tts-record-status untuk nama + ukuran final")
+            })
+        } else {
+            postOpenNotification(entry)
+            sendJson(client, 202, JSONObject().apply {
+                put("recording", true)
+                put("slot", entry.slot)
+                put("file", file)
+                put("visible", false)
+                put("needs_tap", true)
+                put("status", "queued")
+                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+            })
+        }
+    }
+
+    // Rute /studio versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteStudio(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.60: eksekutor YouTube Studio — baca dasbor /
+        // daftar Content / upload + jadwalkan video. HANYA atas
+        // perintah eksplisit per tugas - tidak ada auto-upload.
+        // Aturan host: slot HARUS milik Space yang entry.url-nya
+        // berhost studio.youtube.com (berbasis host, BUKAN
+        // nomor slot). Payload lewat intent extra;
+        // BrowserActivity (proses Space) yang mengeksekusi di
+        // WebView-nya, lalu menulis status ke file
+        // api-studio-<suffix>.json (baca via /studio-status).
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val slot = req.optInt("slot", -1)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        val ownHost = try {
+            android.net.Uri.parse(entry.url).host ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        if (ownHost != "studio.youtube.com") {
+            sendJson(client, 400, JSONObject().put("error", "Space ini bukan YouTube Studio"))
+            return
+        }
+        val action = req.optString("action", "")
+        if (action != "dashboard" && action != "videos" && action != "upload") {
+            sendJson(client, 400, JSONObject().put("error", "action harus dashboard / videos / upload"))
+            return
+        }
+        var file: String? = null
+        var title = ""
+        var description = ""
+        var schedule = "now"
+        if (action == "upload") {
+            file = req.optString("file", "")
+            if (file.isNullOrBlank()) {
+                sendJson(client, 400, JSONObject().put("error", "file wajib diisi (nama file di _inbox)"))
+                return
+            }
+            val f = resolveFile("_inbox", file, mustBeDir = false)
+            if (f == null || !f.isFile) {
+                sendJson(client, 404, JSONObject().put("error", "file _inbox tidak ketemu: $file"))
+                return
+            }
+            title = req.optString("title", "")
+            if (title.isBlank() || title.length > 100) {
+                sendJson(client, 400, JSONObject().put("error", "title wajib diisi (maks 100 karakter)"))
+                return
+            }
+            description = req.optString("description", "")
+            if (description.length > 5000) {
+                sendJson(client, 400, JSONObject().put("error", "description terlalu panjang (maks 5000)"))
+                return
+            }
+            schedule = req.optString("schedule", "now").ifBlank { "now" }
+            if (schedule != "now" && !Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$").matches(schedule)) {
+                sendJson(client, 400, JSONObject().put("error", "schedule harus 'now' atau 'YYYY-MM-DD HH:MM'"))
+                return
+            }
+        }
+        val suffix = SpaceRegistry.suffixForSlot(slot)
+        val queuedAt = writeStudioStatus(suffix, "queued", "menunggu Space tampil")
+        val visible = appHasVisibleWindow()
+        val overlay = Settings.canDrawOverlays(ctx)
+        SpaceLauncher.open(
+            ctx, entry,
+            studioAction = action, studioFile = file,
+            studioTitle = if (action == "upload") title else null,
+            studioDescription = if (action == "upload") description else null,
+            studioSchedule = if (action == "upload") schedule else null
+        )
+        // v0.1.42: gagal-jujur 60 detik (lihat /prompt).
+        watchPickup(suffix, "studio", queuedAt, overlay)
+        if (visible || overlay) {
+            sendJson(client, 202, JSONObject().apply {
+                put("queued", entry.name)
+                put("slot", entry.slot)
+                put("action", action)
+                put("visible", true)
+                if (overlay && !visible) put("via", "overlay")
+                put("status", "queued")
+            })
+        } else {
+            postOpenNotification(entry)
+            sendJson(client, 202, JSONObject().apply {
+                put("queued", entry.name)
+                put("slot", entry.slot)
+                put("action", action)
+                put("visible", false)
+                put("needs_tap", true)
+                put("status", "queued")
+                put("note", "Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)")
+            })
+        }
+    }
+
+    // Rute /navigate versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteNavigate(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.52: muat URL di Space (mis. balik ke chat
+        // produksi yang tadi ke-reset ke home). Host URL HARUS
+        // sama dengan situs Space itu (claude.ai untuk Space
+        // Claude, aistudio.google.com untuk AI Studio) — URL
+        // ke situs lain DITOLAK.
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val slot = req.optInt("slot", -1)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        val url = req.optString("url", "")
+        val wantHost = try {
+            android.net.Uri.parse(url).host ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        val ownHost = try {
+            android.net.Uri.parse(entry.url).host ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        if (!url.startsWith("https://") || wantHost.isEmpty() || wantHost != ownHost) {
+            sendJson(client, 400, JSONObject().put("error", "url harus https://<situs Space ini>/..."))
+            return
+        }
+        val visible = appHasVisibleWindow()
+        val overlay = Settings.canDrawOverlays(ctx)
+        SpaceLauncher.open(ctx, entry, navigateUrl = url)
+        if (visible || overlay) {
+            sendJson(client, 200, JSONObject().apply {
+                put("navigated", entry.name)
+                put("slot", entry.slot)
+                put("url", url)
+                put("visible", true)
+                if (overlay && !visible) put("via", "overlay")
+            })
+        } else {
+            postOpenNotification(entry)
+            sendJson(client, 202, JSONObject().apply {
+                put("navigated", entry.name)
+                put("slot", entry.slot)
+                put("url", url)
+                put("visible", false)
+                put("needs_tap", true)
+                put("note", "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
+            })
+        }
+    }
+
+    // Rute /freeze versi Kotlin lama (verbatim) — fallback bila validasi Rust
+    // gagal / parse-fail (org.json lenient) / native gagal.
+    private fun legacyRouteFreeze(client: Socket, method: String, path: String, query: Map<String, String>, body: String) {
+        // v0.1.85 (audit F-API-04): JSON rusak -> 400
+        // "body bukan JSON", sama seperti rute lain (dulu 500).
+        val req = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            sendJson(client, 400, JSONObject().put("error", "body bukan JSON"))
+            return
+        }
+        val slot = req.optInt("slot", -1)
+        val entry = SpaceRegistry.load(ctx).firstOrNull { it.slot == slot }
+        if (entry == null) {
+            sendJson(client, 404, JSONObject().put("error", "no Space on slot $slot"))
+            return
+        }
+        val frozen = req.optBoolean("frozen", false)
+        LiveFreeze.setFrozen(ctx, SpaceRegistry.suffixForSlot(slot), frozen)
+        sendJson(client, 200, JSONObject().apply {
+            put("slot", slot)
+            put("frozen", frozen)
+        })
+    }
+
     /** Tulis status eksekusi prompt ke filesDir internal
      *  (api-prompt-<suffix>.json). File yang SAMA ditulis
      *  BrowserActivity dari proses Space; main process hanya
      *  membaca + menulis status awal "queued". */
-    private fun writePromptStatus(suffix: String, status: String, detail: String): Long {
+    private fun legacyWritePromptStatus(suffix: String, status: String, detail: String): Long {
         val now = System.currentTimeMillis()
         try {
             val obj = JSONObject().apply {
@@ -1520,7 +2474,7 @@ class ApiServer(private val ctx: Context) {
      *  membaca + menulis status awal "queued". Param data (bila
      *  ada) digabung ke objek status — dipakai hasil terstruktur
      *  (dasbor / daftar video / info video upload). */
-    private fun writeStudioStatus(suffix: String, status: String, detail: String, data: JSONObject? = null): Long {
+    private fun legacyWriteStudioStatus(suffix: String, status: String, detail: String, data: JSONObject? = null): Long {
         val now = System.currentTimeMillis()
         try {
             val obj = JSONObject().apply {
@@ -1558,24 +2512,15 @@ class ApiServer(private val ctx: Context) {
             } catch (_: InterruptedException) {
                 return@Thread
             }
-            val fileName = when (kind) {
-                "prompt" -> "api-prompt-$suffix.json"
-                "tts" -> "api-tts-$suffix.json"
-                "ttsrecord" -> "api-ttsrecord-$suffix.json"
-                else -> "api-studio-$suffix.json"
-            }
+            val fileName = watchPickupFileName(kind, suffix)
             val file = java.io.File(ctx.filesDir, fileName)
             val cur = try {
                 JSONObject(file.readText())
             } catch (_: Exception) {
                 return@Thread
             }
-            if (cur.optString("status") == "queued" && cur.optLong("updated") == queuedAt) {
-                val reason = if (!overlay) {
-                    "Space tidak tampil dalam 60 detik — izin 'Tampil di atas aplikasi lain' belum diberikan. Buka SenzSpace → Pengaturan → API Kontrol → 'Beri izin', lalu kirim ulang tugasnya."
-                } else {
-                    "Space tidak tampil dalam 60 detik walau izin overlay sudah ada — activity Space kemungkinan dimatikan Android (tekanan RAM) dan launch gagal. Buka Space sekali, lalu kirim ulang tugasnya."
-                }
+            if (watchPickupShouldFail(cur.optString("status"), cur.optLong("updated"), queuedAt)) {
+                val reason = watchPickupReason(overlay)
                 try {
                     JSONObject().apply {
                         put("status", "failed")
@@ -1592,7 +2537,7 @@ class ApiServer(private val ctx: Context) {
      *  (api-tts-<suffix>.json). File yang SAMA ditulis
      *  BrowserActivity dari proses Space; main process hanya
      *  membaca + menulis status awal "queued". */
-    private fun writeTtsStatus(suffix: String, status: String, detail: String): Long {
+    private fun legacyWriteTtsStatus(suffix: String, status: String, detail: String): Long {
         val now = System.currentTimeMillis()
         try {
             val obj = JSONObject().apply {
@@ -1610,7 +2555,7 @@ class ApiServer(private val ctx: Context) {
     /** v0.1.83: status rekam manual (api-ttsrecord-<suffix>.json).
      *  Skema sama dengan api-tts-*.json; "file" = nama rekaman yang
      *  diminta (final bisa bersuffix bila nama sudah ada). */
-    private fun writeTtsRecordStatus(suffix: String, status: String, detail: String, file: String = ""): Long {
+    private fun legacyWriteTtsRecordStatus(suffix: String, status: String, detail: String, file: String = ""): Long {
         val now = System.currentTimeMillis()
         try {
             val obj = JSONObject().apply {
@@ -1630,7 +2575,7 @@ class ApiServer(private val ctx: Context) {
      *  ekstensi .webm (rekaman MediaRecorder), default
      *  "tts-record-<slot>-<epoch>.webm". Cerminan
      *  BrowserActivity.sanitizeRecordFileName (API boundary). */
-    private fun sanitizeRecordFileName(raw: String, slot: Int): String {
+    private fun legacySanitizeRecordFileName(raw: String, slot: Int): String {
         val base = raw.trim().substringAfterLast('/').substringAfterLast('\\')
         if (base.isEmpty()) return "tts-record-$slot-${System.currentTimeMillis()}.webm"
         val noExt = base.substringBeforeLast('.', base)
@@ -1641,7 +2586,7 @@ class ApiServer(private val ctx: Context) {
     /** Selesaikan space + path relatif ke satu File di dalam folder
      *  kerja SenzSpace. Path traversal (../ keluar folder) ditolak:
      *  canonical path target WAJIB diawali canonical path folder. */
-    private fun resolveFile(space: String?, rel: String?, mustBeDir: Boolean): File? {
+    private fun legacyResolveFile(space: String?, rel: String?, mustBeDir: Boolean): File? {
         if (space == null || space !in FILE_KEYS) return null
         val base = FileStore.folderDir(ctx, space)
         val target = if (rel.isNullOrEmpty()) base else File(base, rel)
@@ -1721,7 +2666,7 @@ class ApiServer(private val ctx: Context) {
         }
     }
 
-    private fun spaceJsonList(): List<JSONObject> {
+    private fun legacySpaceJsonList(): List<JSONObject> {
         val spaces = SpaceRegistry.load(ctx)
         val procs = liveProcessNames()
         // v0.1.78: peta fgs dari state guard (ditulis tick guardian).
@@ -1787,7 +2732,7 @@ class ApiServer(private val ctx: Context) {
         }
     }
 
-    private fun statusJson(): JSONObject {
+    private fun legacyStatusJson(): JSONObject {
         val arr = JSONArray()
         for (s in spaceJsonList()) arr.put(s)
         val interval = ctx.getSharedPreferences("senzspace_ui", Context.MODE_PRIVATE)
@@ -1844,7 +2789,7 @@ class ApiServer(private val ctx: Context) {
     /** v0.1.78 — state guard (sama dengan field /status di atas)
      *  + peta fgs per Space. v0.1.79: ikut shed_confirmed_count
      *  (lewat putGuardFields). */
-    private fun guardJson(): JSONObject {
+    private fun legacyGuardJson(): JSONObject {
         val guardState = readGuardState()
         return JSONObject().apply {
             putGuardFields(this)

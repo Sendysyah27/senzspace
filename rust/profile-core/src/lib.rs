@@ -16,7 +16,20 @@
 //! - [`space_status`]: file status per Space di filesDir
 //!   (`SpaceStatus.kt`).
 //! - [`lock`]: hash PIN SHA-256 + aturan jeda 5x salah (`LockStore.kt`).
+//!
+//! Modul fase 2 (cermin persis kode Kotlin Android):
+//! - [`jsonx`]: semantik org.json + string Java (dipakai semua modul
+//!   fase 2 supaya perilaku Rust identik dengan Kotlin).
+//! - [`file_store`]: File Manager S1 (`FileStore.kt`).
+//! - [`api_http`]: transport HTTP ApiServer (`ApiServer.kt` — routing,
+//!   auth Bearer, rate limit, envelope error, head respons).
+//! - [`api_routes`]: validator + pembangun respons tiap rute ApiServer
+//!   (`ApiServer.kt`).
 
+pub mod api_http;
+pub mod api_routes;
+pub mod file_store;
+pub mod jsonx;
 pub mod lock;
 pub mod slot_registry;
 pub mod space_status;
@@ -89,7 +102,9 @@ pub struct Registry {
 
 impl Registry {
     pub fn new() -> Self {
-        Self { spaces: default_spaces() }
+        Self {
+            spaces: default_spaces(),
+        }
     }
 
     pub fn empty() -> Self {
@@ -154,11 +169,25 @@ mod tests {
     fn bisa_tambah_sampai_sepuluh_lalu_ditolak() {
         let mut r = Registry::new();
         for i in 8..=10 {
-            assert!(r.add(Space::new(&format!("extra-{}", i), "Extra", "#000000", "https://example.com")).is_ok());
+            assert!(r
+                .add(Space::new(
+                    &format!("extra-{}", i),
+                    "Extra",
+                    "#000000",
+                    "https://example.com"
+                ))
+                .is_ok());
         }
         assert_eq!(r.count(), 10);
         assert!(!r.can_add());
-        let err = r.add(Space::new("extra-11", "Extra 11", "#000000", "https://example.com")).unwrap_err();
+        let err = r
+            .add(Space::new(
+                "extra-11",
+                "Extra 11",
+                "#000000",
+                "https://example.com",
+            ))
+            .unwrap_err();
         assert_eq!(err.to_string(), "Maksimal 10 Space");
     }
 
@@ -166,11 +195,19 @@ mod tests {
     fn hapus_membebaskan_slot() {
         let mut r = Registry::new();
         for i in 8..=10 {
-            r.add(Space::new(&format!("extra-{}", i), "Extra", "#000000", "https://example.com")).unwrap();
+            r.add(Space::new(
+                &format!("extra-{}", i),
+                "Extra",
+                "#000000",
+                "https://example.com",
+            ))
+            .unwrap();
         }
         r.remove("extra-8").unwrap();
         assert!(r.can_add());
-        assert!(r.add(Space::new("baru", "Baru", "#000000", "https://example.com")).is_ok());
+        assert!(r
+            .add(Space::new("baru", "Baru", "#000000", "https://example.com"))
+            .is_ok());
         assert_eq!(r.count(), 10);
     }
 

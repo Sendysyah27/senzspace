@@ -169,6 +169,15 @@ object SpaceRegistry {
         }
     }
 
+    /** JSON registry efektif (untuk validator ApiServer Rust). */
+    fun loadJson(ctx: Context): String {
+        return try {
+            loadJsonViaRust(ctx)
+        } catch (t: Throwable) {
+            serializeEntries(legacyLoad(ctx))
+        }
+    }
+
     fun save(ctx: Context, list: List<SpaceEntry>) {
         saveJson(ctx, serializeEntries(list))
     }

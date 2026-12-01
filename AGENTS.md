@@ -1635,3 +1635,45 @@ Jangan cuma diagnosa dari kodenya.
   versionCode 91 / versionName 0.1.86 tidak disentuh; build Gradle
   lokal tidak bisa jalan di VM (socket JVM di-intercept sandbox) —
   CI yang membuktikan kompilasi Kotlin.
+- RUST 2 (1 Des, v0.1.86 — fase 2 rewrite, FileStore + logika
+  ApiServer ke Rust, TANPA ubah perilaku): profile-core tambah 4
+  modul (jsonx, file_store, api_http, api_routes) + senzspace-core
+  tambah 81 native method (total 100 di RustBridge). Aturan di Rust:
+  16 folder kerja + sentinel "invalid-key", nama file aman/unik
+  ("nama (1).ext"), canonical wajib di bawah root, mime = tabel
+  AOSP MimeTypeMap (".md" -> octet-stream), formatSize "%.1f"
+  + formatDate "dd MMM HH:mm" id_ID; routing 22 endpoint (method
+  salah -> 404 "rute tidak dikenal", tanpa 405), /ping tetap butuh
+  auth, semua error application/json, rate limit 10 gagal/60 dtk ->
+  blokir 60 dtk (sukses TIDAK me-reset hitungan), body cap POST
+  /upload 100 MB / POST lain 1 MB / GET 0, validator tiap rute POST
+  (urutan + pesan persis Kotlin) + pembangun respons 200/202.
+  Listener HTTP/soket TETAP tipis di Kotlin (ServerSocket, thread,
+  deadline, streaming /upload + /download) — server HTTP Rust
+  ditolak (dep baru tanpa manfaat keamanan terbukti); efek samping
+  Android (SpaceLauncher, notifikasi, watchPickup, ActivityManager,
+  SharedPreferences, filesDir) tetap Kotlin. Kotlin (FileStore,
+  ApiServer, ApiToken.check) jadi delegasi tipis ke RustBridge
+  dengan fallback ke implementasi Kotlin lama (legacy*, verbatim)
+  bila native gagal; rute POST lama dipindah verbatim ke
+  legacyRoute* (terverifikasi identik byte-per-byte modulo dedent).
+  Format di batas JNI: validator -> envelope
+  {"ok":true,...} / {"ok":false,"code":N,"message":"..."} /
+  {"ok":false,"parse_fail":true} (parse-fail -> fallback legacy
+  org.json yang lenient); respons + eksekusi stage/delete/guard ->
+  packed "<status>\n<body>"; rate limit -> "outcome|stateJson"
+  {"failures":[...],"blocked_until_ms":N} (nama field ini yang
+  benar — dua komentar doc sempat tulis "blocked_until", sudah
+  diperbaiki). Beda byte JSON: serde_json mengurutkan kunci
+  alfabetis (konsumen mem-parse JSON); splitWith eksplisit-null:
+  Rust -1 vs Kotlin legacy 0 — keduanya diabaikan BrowserActivity
+  (.takeIf { it > 0 }), tidak teramati. Bukti: cargo test workspace
+  71 + 7 tes hijau, clippy 0 warning, fmt bersih, cargo-ndk
+  arm64-v8a + armeabi-v7a release hijau (.so arm64 1.178.256 B /
+  armv7 827.920 B), 100/100 simbol JNI ter-export di kedua .so
+  (cocok per-nama dengan RustBridge.kt). Tanpa ubah perilaku:
+  WatchdogWorker, manifest, signing, versionCode 91 / versionName
+  0.1.86, skema token/secret tidak disentuh; build Gradle lokal
+  tidak bisa jalan di VM — CI yang membuktikan kompilasi Kotlin.
+  PELAJARAN: gh.py push-tree MENGABAIKAN .gitignore — rust/target/
+  wajib dipindah aside sebelum push.

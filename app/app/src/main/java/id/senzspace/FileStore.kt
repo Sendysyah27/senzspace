@@ -3,6 +3,7 @@ package id.senzspace
 import android.content.Context
 import android.provider.DocumentsContract
 import java.io.File
+import org.json.JSONArray
 
 // File Manager S1 (PRD F7): folder kerja per Space + Inbox Bersama + Arsip.
 // Lokasi: app-specific external files dir (Android/data/.../files/SenzSpace)
@@ -43,6 +44,262 @@ object FileStore {
 
     fun folderByKey(key: String): Folder? = FOLDERS.find { it.key == key }
 
+    // ---------- Delegasi Rust (fase 2) ----------
+    // Tiap fungsi publik mencoba Rust dulu; bila native gagal
+    // (Throwable apa pun) jatuh ke implementasi Kotlin lama
+    // (legacy*, verbatim) — app tidak pernah mati karena Rust.
+    // Aturan file (nama aman, kanonis di bawah root, nama unik)
+    // sumber kebenarannya di rust/profile-core/src/file_store.rs.
+
+    fun resolveUnderRoot(ctx: Context, vararg parts: String): File? {
+        try {
+            val partsJson = JSONArray(parts.toList()).toString()
+            val p = RustBridge.nativeFsResolveUnderRoot(
+                rootDir(ctx).absolutePath, partsJson
+            ) ?: return legacyResolveUnderRoot(ctx, *parts)
+            return File(p)
+        } catch (_: Throwable) {
+        }
+        return legacyResolveUnderRoot(ctx, *parts)
+    }
+
+    fun isUnderRoot(ctx: Context, file: File): Boolean {
+        return try {
+            RustBridge.nativeFsIsUnderRoot(
+                rootDir(ctx).absolutePath, file.absolutePath
+            )
+        } catch (_: Throwable) {
+            legacyIsUnderRoot(ctx, file)
+        }
+    }
+
+    fun folderDir(ctx: Context, key: String): File {
+        return try {
+            val p = RustBridge.nativeFsFolderDir(rootDir(ctx).absolutePath, key)
+            File(p)
+        } catch (_: Throwable) {
+            legacyFolderDir(ctx, key)
+        }
+    }
+
+    fun ensure(ctx: Context) {
+        try {
+            RustBridge.nativeFsEnsure(rootDir(ctx).absolutePath)
+            return
+        } catch (_: Throwable) {
+        }
+        legacyEnsure(ctx)
+    }
+
+    fun listFiles(ctx: Context, key: String): List<File> {
+        try {
+            val json = RustBridge.nativeFsListFiles(rootDir(ctx).absolutePath, key)
+            val dir = folderDir(ctx, key)
+            val arr = JSONArray(json)
+            val out = ArrayList<File>(arr.length())
+            for (i in 0 until arr.length()) {
+                out.add(File(dir, arr.getJSONObject(i).getString("name")))
+            }
+            return out
+        } catch (_: Throwable) {
+        }
+        return legacyListFiles(ctx, key)
+    }
+
+    fun listEntries(dir: File): List<File> {
+        try {
+            val json = RustBridge.nativeFsListEntries(dir.absolutePath)
+            val arr = JSONArray(json)
+            val out = ArrayList<File>(arr.length())
+            for (i in 0 until arr.length()) {
+                out.add(File(dir, arr.getJSONObject(i).getString("name")))
+            }
+            return out
+        } catch (_: Throwable) {
+        }
+        return legacyListEntries(dir)
+    }
+
+    fun liveThumbFile(ctx: Context, suffix: String): File {
+        return try {
+            File(RustBridge.nativeFsLiveThumbFile(rootDir(ctx).absolutePath, suffix))
+        } catch (_: Throwable) {
+            legacyLiveThumbFile(ctx, suffix)
+        }
+    }
+
+    fun liveStatusFile(ctx: Context, suffix: String): File {
+        return try {
+            File(RustBridge.nativeFsLiveStatusFile(rootDir(ctx).absolutePath, suffix))
+        } catch (_: Throwable) {
+            legacyLiveStatusFile(ctx, suffix)
+        }
+    }
+
+    fun snapStuckFile(ctx: Context, suffix: String): File {
+        return try {
+            File(RustBridge.nativeFsSnapStuckFile(rootDir(ctx).absolutePath, suffix))
+        } catch (_: Throwable) {
+            legacySnapStuckFile(ctx, suffix)
+        }
+    }
+
+    fun isSafeFileName(name: String): Boolean {
+        return try {
+            RustBridge.nativeFsIsSafeFileName(name)
+        } catch (_: Throwable) {
+            legacyIsSafeFileName(name)
+        }
+    }
+
+    fun sanitizeFileName(name: String): String {
+        return try {
+            RustBridge.nativeFsSanitizeFileName(name)
+        } catch (_: Throwable) {
+            legacySanitizeFileName(name)
+        }
+    }
+
+    fun uniqueFile(dir: File, name: String): File {
+        try {
+            val p = RustBridge.nativeFsUniqueFile(dir.absolutePath, name)
+            if (p != null) return File(p)
+        } catch (_: Throwable) {
+        }
+        // null dari Rust = nama tidak valid -> legacy melempar
+        // IllegalArgumentException seperti dulu.
+        return legacyUniqueFile(dir, name)
+    }
+
+    fun copy(ctx: Context, file: File, destKey: String): File? {
+        try {
+            val p = RustBridge.nativeFsCopy(
+                rootDir(ctx).absolutePath, file.absolutePath, destKey
+            )
+            if (p != null) return File(p)
+        } catch (_: Throwable) {
+        }
+        return legacyCopy(ctx, file, destKey)
+    }
+
+    fun rename(ctx: Context, file: File, newName: String): File? {
+        try {
+            val p = RustBridge.nativeFsRename(
+                rootDir(ctx).absolutePath, file.absolutePath, newName
+            )
+            if (p != null) return File(p)
+        } catch (_: Throwable) {
+        }
+        return legacyRename(ctx, file, newName)
+    }
+
+    fun newFolder(ctx: Context, parent: File, name: String): File? {
+        try {
+            val p = RustBridge.nativeFsNewFolder(
+                rootDir(ctx).absolutePath, parent.absolutePath, name
+            )
+            if (p != null) return File(p)
+        } catch (_: Throwable) {
+        }
+        return legacyNewFolder(ctx, parent, name)
+    }
+
+    fun totalBytesRecursive(dir: File): Long {
+        return try {
+            RustBridge.nativeFsTotalBytesRecursive(dir.absolutePath)
+        } catch (_: Throwable) {
+            legacyTotalBytesRecursive(dir)
+        }
+    }
+
+    fun mimeType(file: File): String {
+        return try {
+            RustBridge.nativeFsMimeType(file.name)
+        } catch (_: Throwable) {
+            legacyMimeType(file)
+        }
+    }
+
+    fun count(ctx: Context, key: String): Int {
+        return try {
+            RustBridge.nativeFsCount(rootDir(ctx).absolutePath, key)
+        } catch (_: Throwable) {
+            legacyCount(ctx, key)
+        }
+    }
+
+    fun totalBytes(ctx: Context, key: String): Long {
+        return try {
+            RustBridge.nativeFsTotalBytes(rootDir(ctx).absolutePath, key)
+        } catch (_: Throwable) {
+            legacyTotalBytes(ctx, key)
+        }
+    }
+
+    fun move(ctx: Context, file: File, destKey: String): File? {
+        try {
+            val p = RustBridge.nativeFsMove(
+                rootDir(ctx).absolutePath, file.absolutePath, destKey
+            )
+            if (p != null) return File(p)
+        } catch (_: Throwable) {
+        }
+        return legacyMove(ctx, file, destKey)
+    }
+
+    fun delete(ctx: Context, file: File): Boolean {
+        return try {
+            RustBridge.nativeFsDelete(rootDir(ctx).absolutePath, file.absolutePath)
+        } catch (_: Throwable) {
+            legacyDelete(ctx, file)
+        }
+    }
+
+    fun formatSize(bytes: Long): String {
+        return try {
+            // "%.1f".format legacy memakai locale default; pemisah
+            // desimal diambil dari locale yang sama.
+            val sep = java.text.DecimalFormatSymbols.getInstance()
+                .decimalSeparator.toString()
+            RustBridge.nativeFsFormatSize(bytes, sep)
+        } catch (_: Throwable) {
+            legacyFormatSize(bytes)
+        }
+    }
+
+    fun formatDate(millis: Long): String {
+        return try {
+            // SimpleDateFormat legacy memakai zona waktu perangkat.
+            val tzMin = (java.util.TimeZone.getDefault().getOffset(millis) / 60000).toLong()
+            RustBridge.nativeFsFormatDate(millis, tzMin)
+        } catch (_: Throwable) {
+            legacyFormatDate(millis)
+        }
+    }
+
+    fun iconResFor(file: File): Int {
+        return try {
+            when (RustBridge.nativeFsIconCategory(file.name)) {
+                "image" -> R.drawable.ic_fm_image
+                "video" -> R.drawable.ic_fm_video
+                "audio" -> R.drawable.ic_fm_audio
+                "archive" -> R.drawable.ic_fm_archive
+                "code" -> R.drawable.ic_fm_code
+                else -> R.drawable.ic_fm_file
+            }
+        } catch (_: Throwable) {
+            legacyIconResFor(file)
+        }
+    }
+
+    fun isPreviewable(file: File): Boolean {
+        return try {
+            RustBridge.nativeFsIsPreviewable(file.name)
+        } catch (_: Throwable) {
+            legacyIsPreviewable(file)
+        }
+    }
+
     fun rootDir(ctx: Context): File {
         return ctx.getExternalFilesDir(ROOT)
             ?: File(ctx.filesDir, ROOT)
@@ -54,7 +311,7 @@ object FileStore {
      *  untuk tile grid — tidak ada sesi/secret di sini, cuma gambar. */
     fun liveDir(ctx: Context): File = File(rootDir(ctx), LIVE)
 
-    fun liveThumbFile(ctx: Context, suffix: String): File =
+    private fun legacyLiveThumbFile(ctx: Context, suffix: String): File =
         File(liveDir(ctx), "$suffix.jpg")
 
     /** Status live per Space (v0.1.35): satu baris "alive|dom|pixels"
@@ -62,7 +319,7 @@ object FileStore {
      *  alive = detak terakhir proses; dom = perubahan DOM terakhir
      *  (Claude mengetik / timer jalan); pixels = terakhir kali gambar
      *  thumbnail BERUBAH. Isinya cuma angka — tanpa sesi/secret. */
-    fun liveStatusFile(ctx: Context, suffix: String): File =
+    private fun legacyLiveStatusFile(ctx: Context, suffix: String): File =
         File(liveDir(ctx), "$suffix-status.txt")
 
     /** Penanda snapshot macet (v0.1.68, OPT-15): berisi epoch-ms
@@ -71,12 +328,12 @@ object FileStore {
      *  File terpisah (bukan kolom ke-4 status live) supaya parser
      *  Beranda yang mensyaratkan tepat 3 kolom tidak rusak. Dibaca
      *  ApiServer untuk field `snapshot_stuck_ms` di /spaces. */
-    fun snapStuckFile(ctx: Context, suffix: String): File =
+    private fun legacySnapStuckFile(ctx: Context, suffix: String): File =
         File(liveDir(ctx), "$suffix-snapstuck.txt")
 
     /** v0.1.75 (audit #13): SATU gerbang path — canonicalize, wajib
      *  di bawah rootDir. Kembalikan null bila keluar root. */
-    fun resolveUnderRoot(ctx: Context, vararg parts: String): File? {
+    private fun legacyResolveUnderRoot(ctx: Context, vararg parts: String): File? {
         val root = try {
             rootDir(ctx).canonicalFile
         } catch (_: Exception) {
@@ -98,7 +355,7 @@ object FileStore {
     }
 
     /** File HARUS di bawah rootDir (canonical). */
-    fun isUnderRoot(ctx: Context, file: File): Boolean {
+    private fun legacyIsUnderRoot(ctx: Context, file: File): Boolean {
         val root = try {
             rootDir(ctx).canonicalFile
         } catch (_: Exception) {
@@ -113,21 +370,21 @@ object FileStore {
         return canon.path == root.path || canon.path.startsWith(rootPath)
     }
 
-    fun folderDir(ctx: Context, key: String): File {
+    private fun legacyFolderDir(ctx: Context, key: String): File {
         // Kunci tidak valid (mis. "../") tidak pernah keluar dari
         // root — jatuh ke sentinel di bawah root, bukan ke luar.
         return resolveUnderRoot(ctx, key) ?: File(rootDir(ctx), "invalid-key")
     }
 
     /** Buat semua folder bila belum ada (dipanggil saat app dibuka). */
-    fun ensure(ctx: Context) {
+    private fun legacyEnsure(ctx: Context) {
         for (f in FOLDERS) {
             folderDir(ctx, f.key).mkdirs()
         }
         liveDir(ctx).mkdirs()
     }
 
-    fun listFiles(ctx: Context, key: String): List<File> {
+    private fun legacyListFiles(ctx: Context, key: String): List<File> {
         val dir = folderDir(ctx, key)
         if (!dir.exists()) return emptyList()
         return dir.listFiles()?.filter { it.isFile }
@@ -137,7 +394,7 @@ object FileStore {
     /** Entri satu folder (subfolder dulu, lalu file) untuk File Manager
      *  native v2: folder bisa dibuka (drill-down), file bisa dibuka /
      *  dibagikan / dipindah / disalin / diganti nama. */
-    fun listEntries(dir: File): List<File> {
+    private fun legacyListEntries(dir: File): List<File> {
         if (!dir.exists()) return emptyList()
         val all = dir.listFiles() ?: return emptyList()
         val folders = all.filter { it.isDirectory }.sortedBy { it.name.lowercase() }
@@ -150,7 +407,7 @@ object FileStore {
      *  path, tanpa "..", tanpa NUL/CR/LF/quote, bukan absolut, bukan
      *  "." atau "..". Dipakai semua gerbang yang menerima nama file
      *  dari luar (POST /upload, jembatan unduh blob). */
-    fun isSafeFileName(name: String): Boolean {
+    private fun legacyIsSafeFileName(name: String): Boolean {
         if (name.isBlank()) return false
         if (name == "." || name == "..") return false
         if (name.contains("..")) return false
@@ -167,7 +424,7 @@ object FileStore {
      *  quote) diganti "_". BUKAN untuk menerima nama traversal: nama
      *  traversal DITOLAK di gerbang (isSafeFileName), bukan disanitasi
      *  diam-diam. */
-    fun sanitizeFileName(name: String): String {
+    private fun legacySanitizeFileName(name: String): String {
         var s = name.map { c ->
             if (c == '/' || c == '\\' || c == '\u0000' || c == '\r' ||
                 c == '\n' || c == '"'
@@ -186,7 +443,7 @@ object FileStore {
      *  kanonis di dalam dir (penahanan terhadap dir symlink). Semua
      *  pemanggil sudah memvalidasi nama di gerbang atau menangkap
      *  exception ini (simpan gagal jujur). */
-    fun uniqueFile(dir: File, name: String): File {
+    private fun legacyUniqueFile(dir: File, name: String): File {
         if (!isSafeFileName(name)) {
             throw IllegalArgumentException("nama file tidak valid: $name")
         }
@@ -216,7 +473,7 @@ object FileStore {
     }
 
     /** Salin file ke folder tujuan (nama bentrok → tambah (1), (2), dst). */
-    fun copy(ctx: Context, file: File, destKey: String): File? {
+    private fun legacyCopy(ctx: Context, file: File, destKey: String): File? {
         if (!isUnderRoot(ctx, file)) return null
         val destDir = folderDir(ctx, destKey)
         destDir.mkdirs()
@@ -239,7 +496,7 @@ object FileStore {
     }
 
     /** Ganti nama file di tempat (nama bentrok → tambah (1), (2), dst). */
-    fun rename(ctx: Context, file: File, newName: String): File? {
+    private fun legacyRename(ctx: Context, file: File, newName: String): File? {
         if (!isUnderRoot(ctx, file)) return null
         val clean = newName.trim()
         if (clean.isEmpty() || clean.contains("/") || clean.contains("\\")) return null
@@ -257,7 +514,7 @@ object FileStore {
     }
 
     /** Buat subfolder di dalam folder kerja (mis. per episode di _Arsip). */
-    fun newFolder(ctx: Context, parent: File, name: String): File? {
+    private fun legacyNewFolder(ctx: Context, parent: File, name: String): File? {
         if (!isUnderRoot(ctx, parent)) return null
         val clean = name.trim()
         if (clean.isEmpty() || clean.contains("/") || clean.contains("\\")) return null
@@ -268,26 +525,26 @@ object FileStore {
 
     /** Total ukuran semua file di bawah satu folder (rekursif, untuk
      *  info penyimpanan di Pengaturan). */
-    fun totalBytesRecursive(dir: File): Long {
+    private fun legacyTotalBytesRecursive(dir: File): Long {
         if (!dir.exists()) return 0L
         var total = 0L
         dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
         return total
     }
 
-    fun mimeType(file: File): String {
+    private fun legacyMimeType(file: File): String {
         return android.webkit.MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(file.extension.lowercase())
             ?: "application/octet-stream"
     }
 
-    fun count(ctx: Context, key: String): Int = listFiles(ctx, key).size
+    private fun legacyCount(ctx: Context, key: String): Int = listFiles(ctx, key).size
 
-    fun totalBytes(ctx: Context, key: String): Long =
+    private fun legacyTotalBytes(ctx: Context, key: String): Long =
         listFiles(ctx, key).sumOf { it.length() }
 
     /** Pindah file ke folder tujuan. Nama bentrok → tambah (1), (2), dst. */
-    fun move(ctx: Context, file: File, destKey: String): File? {
+    private fun legacyMove(ctx: Context, file: File, destKey: String): File? {
         if (!isUnderRoot(ctx, file)) return null
         val destDir = folderDir(ctx, destKey)
         destDir.mkdirs()
@@ -305,7 +562,7 @@ object FileStore {
     }
 
     /** Hapus file atau folder beserta isinya (rekursif untuk folder). */
-    fun delete(ctx: Context, file: File): Boolean {
+    private fun legacyDelete(ctx: Context, file: File): Boolean {
         if (!isUnderRoot(ctx, file)) return false
         return if (file.isDirectory) file.deleteRecursively() else file.delete()
     }
@@ -465,7 +722,7 @@ object FileStore {
         }
     }
 
-    fun formatSize(bytes: Long): String {
+    private fun legacyFormatSize(bytes: Long): String {
         return when {
             bytes < 1024 -> "$bytes B"
             bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
@@ -474,14 +731,14 @@ object FileStore {
         }
     }
 
-    fun formatDate(millis: Long): String {
+    private fun legacyFormatDate(millis: Long): String {
         val sdf = java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale("id", "ID"))
         return sdf.format(java.util.Date(millis))
     }
 
     /** Ikon vektor minimalis per tipe file (ganti emoji, v0.1.13).
      *  Stroke putih di XML; warna akhir diatur tint di pemanggil. */
-    fun iconResFor(file: File): Int {
+    private fun legacyIconResFor(file: File): Int {
         return when (file.extension.lowercase()) {
             "jpg", "jpeg", "png", "webp", "gif" -> R.drawable.ic_fm_image
             "mp4", "mov", "webm" -> R.drawable.ic_fm_video
@@ -494,7 +751,7 @@ object FileStore {
 
     /** Bisa dilihat di dalam app (Fungsi View, v0.1.13)? Gambar, teks,
      *  dan video bisa; audio/PDF/zip/dll dilempar ke app lain (Buka). */
-    fun isPreviewable(file: File): Boolean {
+    private fun legacyIsPreviewable(file: File): Boolean {
         return when (file.extension.lowercase()) {
             "jpg", "jpeg", "png", "webp", "gif",
             "md", "txt", "srt", "json", "csv", "html", "htm",

@@ -371,6 +371,1576 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeLockoutRemainingMs(
     lock::lockout_remaining_ms(now_ms, lockout_until)
 }
 
+// ================= FASE 2: FileStore + ApiServer =================
+//
+// Pola yang sama dengan fase 1: Kotlin jadi delegasi tipis — tiap fungsi
+// publik FileStore/ApiServer mencoba native dulu, lalu jatuh ke
+// implementasi Kotlin lama (`legacy*`) bila native gagal (Throwable /
+// null). Rust tidak menyentuh API Android: path diterima sebagai string,
+// JSON dikembalikan sebagai string.
+// Format packed:
+// - ApiResponse -> `"<status>\n<body>"` (lihat `pack_response`).
+// - Validator -> envelope JSON `{"ok":true,...}` /
+//   `{"ok":false,"code":N,"message":"..."}` /
+//   `{"ok":false,"parse_fail":true}` (fallback legacy).
+// - Daftar file -> JSON array `[{"name","dir","size","modified"}]`.
+// - Auth rate state -> JSON `{"failures":[...],"blocked_until":N}`.
+
+use profile_core::{api_http, api_routes, file_store};
+
+/// Format packed ApiResponse: `"<status>\n<body>"`.
+fn pack_response(r: api_routes::ApiResponse) -> String {
+    format!("{}\n{}", r.status, r.body)
+}
+
+/// Ambil String dari jstring yang boleh null; None bila null / gagal.
+fn get_string_nullable(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    if s.as_raw().is_null() {
+        None
+    } else {
+        get_string(env, s)
+    }
+}
+
+/// JNI: `RustBridge.nativeFsFolders()` — JSON array folder kerja.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsFolders(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let folders = file_store::folders();
+    let json = serde_json::to_string(&folders).unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &json)
+}
+
+/// JNI: `RustBridge.nativeFsFolderDir(root, key)` — path folder kerja.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsFolderDir(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    key: JString,
+) -> jstring {
+    let (Some(root), Some(key)) = (get_string(&mut env, &root), get_string(&mut env, &key)) else {
+        return std::ptr::null_mut();
+    };
+    let p = file_store::folder_dir(Path::new(&root), &key);
+    new_jstring(&mut env, &p.to_string_lossy())
+}
+
+/// JNI: `RustBridge.nativeFsEnsure(root)` — buat semua folder kerja.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsEnsure(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+) {
+    let Some(root) = get_string(&mut env, &root) else {
+        return;
+    };
+    file_store::ensure(Path::new(&root));
+}
+
+/// JNI: `RustBridge.nativeFsListFiles(root, key)` — JSON array FileMeta
+/// (file saja, terbaru dulu).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsListFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    key: JString,
+) -> jstring {
+    let (Some(root), Some(key)) = (get_string(&mut env, &root), get_string(&mut env, &key)) else {
+        return std::ptr::null_mut();
+    };
+    let list = file_store::list_files(Path::new(&root), &key);
+    let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &json)
+}
+
+/// JNI: `RustBridge.nativeFsListEntries(dir)` — JSON array FileMeta
+/// (folder dulu A-Z, lalu file terbaru dulu).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsListEntries(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    let Some(dir) = get_string(&mut env, &dir) else {
+        return std::ptr::null_mut();
+    };
+    let list = file_store::list_entries(Path::new(&dir));
+    let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &json)
+}
+
+/// JNI: `RustBridge.nativeFsNewestFile(root, key)` — JSON object FileMeta
+/// atau null bila tidak ada file.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsNewestFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    key: JString,
+) -> jstring {
+    let (Some(root), Some(key)) = (get_string(&mut env, &root), get_string(&mut env, &key)) else {
+        return std::ptr::null_mut();
+    };
+    match file_store::newest_file(Path::new(&root), &key) {
+        Some(f) => {
+            let json = serde_json::to_string(&f).unwrap_or_else(|_| "null".to_string());
+            new_jstring(&mut env, &json)
+        }
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsIsSafeFileName(name)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsIsSafeFileName(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+) -> jboolean {
+    let Some(name) = get_string(&mut env, &name) else {
+        return 0;
+    };
+    file_store::is_safe_file_name(&name) as jboolean
+}
+
+/// JNI: `RustBridge.nativeFsSanitizeFileName(name)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsSanitizeFileName(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+) -> jstring {
+    let Some(name) = get_string(&mut env, &name) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &file_store::sanitize_file_name(&name))
+}
+
+/// JNI: `RustBridge.nativeFsUniqueFile(dir, name)` — path unik atau null
+/// bila nama tidak valid (Kotlin fallback melempar seperti legacy).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsUniqueFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    name: JString,
+) -> jstring {
+    let (Some(dir), Some(name)) = (get_string(&mut env, &dir), get_string(&mut env, &name)) else {
+        return std::ptr::null_mut();
+    };
+    match file_store::unique_file(Path::new(&dir), &name) {
+        Ok(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsCopy(root, file, destKey)` — path hasil atau null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsCopy(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    file: JString,
+    dest_key: JString,
+) -> jstring {
+    let (Some(root), Some(file), Some(dest_key)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &file),
+        get_string(&mut env, &dest_key),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match file_store::copy_file(Path::new(&root), Path::new(&file), &dest_key) {
+        Some(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsMove(root, file, destKey)` — path hasil atau null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsMove(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    file: JString,
+    dest_key: JString,
+) -> jstring {
+    let (Some(root), Some(file), Some(dest_key)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &file),
+        get_string(&mut env, &dest_key),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match file_store::move_file(Path::new(&root), Path::new(&file), &dest_key) {
+        Some(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsRename(root, file, newName)` — path hasil atau null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsRename(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    file: JString,
+    new_name: JString,
+) -> jstring {
+    let (Some(root), Some(file), Some(new_name)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &file),
+        get_string(&mut env, &new_name),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match file_store::rename_file(Path::new(&root), Path::new(&file), &new_name) {
+        Some(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsNewFolder(root, parent, name)` — path hasil atau null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsNewFolder(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    parent: JString,
+    name: JString,
+) -> jstring {
+    let (Some(root), Some(parent), Some(name)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &parent),
+        get_string(&mut env, &name),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match file_store::new_folder(Path::new(&root), Path::new(&parent), &name) {
+        Some(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsDelete(root, file)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsDelete(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    file: JString,
+) -> jboolean {
+    let (Some(root), Some(file)) = (get_string(&mut env, &root), get_string(&mut env, &file))
+    else {
+        return 0;
+    };
+    file_store::delete_file(Path::new(&root), Path::new(&file)) as jboolean
+}
+
+/// JNI: `RustBridge.nativeFsCount(root, key)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsCount(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    key: JString,
+) -> jint {
+    let (Some(root), Some(key)) = (get_string(&mut env, &root), get_string(&mut env, &key)) else {
+        return 0;
+    };
+    file_store::count(Path::new(&root), &key) as jint
+}
+
+/// JNI: `RustBridge.nativeFsTotalBytes(root, key)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsTotalBytes(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    key: JString,
+) -> jlong {
+    let (Some(root), Some(key)) = (get_string(&mut env, &root), get_string(&mut env, &key)) else {
+        return 0;
+    };
+    file_store::total_bytes(Path::new(&root), &key) as jlong
+}
+
+/// JNI: `RustBridge.nativeFsTotalBytesRecursive(dir)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsTotalBytesRecursive(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jlong {
+    let Some(dir) = get_string(&mut env, &dir) else {
+        return 0;
+    };
+    file_store::total_bytes_recursive(Path::new(&dir)) as jlong
+}
+
+/// JNI: `RustBridge.nativeFsMimeType(fileName)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsMimeType(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_name: JString,
+) -> jstring {
+    let Some(file_name) = get_string(&mut env, &file_name) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &file_store::mime_type(&file_name))
+}
+
+/// JNI: `RustBridge.nativeFsFormatSize(bytes, decimalSep)` — decimalSep
+/// satu karakter ("." bila kosong).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsFormatSize(
+    mut env: JNIEnv,
+    _class: JClass,
+    bytes: jlong,
+    decimal_sep: JString,
+) -> jstring {
+    let sep = get_string(&mut env, &decimal_sep)
+        .and_then(|s| s.chars().next())
+        .unwrap_or('.');
+    new_jstring(&mut env, &file_store::format_size(bytes, sep))
+}
+
+/// JNI: `RustBridge.nativeFsFormatDate(millis, tzOffsetMin)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsFormatDate(
+    mut env: JNIEnv,
+    _class: JClass,
+    millis: jlong,
+    tz_offset_min: jlong,
+) -> jstring {
+    new_jstring(&mut env, &file_store::format_date(millis, tz_offset_min))
+}
+
+/// JNI: `RustBridge.nativeFsIconCategory(fileName)` — "image"/"video"/
+/// "audio"/"archive"/"code"/"file" (Kotlin memetakan ke R.drawable).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsIconCategory(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_name: JString,
+) -> jstring {
+    let Some(file_name) = get_string(&mut env, &file_name) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, file_store::icon_category(&file_name))
+}
+
+/// JNI: `RustBridge.nativeFsIsPreviewable(fileName)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsIsPreviewable(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_name: JString,
+) -> jboolean {
+    let Some(file_name) = get_string(&mut env, &file_name) else {
+        return 0;
+    };
+    file_store::is_previewable(&file_name) as jboolean
+}
+
+/// JNI: `RustBridge.nativeFsLiveThumbFile(root, suffix)` — path thumbnail.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsLiveThumbFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    suffix: JString,
+) -> jstring {
+    let (Some(root), Some(suffix)) = (get_string(&mut env, &root), get_string(&mut env, &suffix))
+    else {
+        return std::ptr::null_mut();
+    };
+    let p = file_store::live_thumb_file(Path::new(&root), &suffix);
+    new_jstring(&mut env, &p.to_string_lossy())
+}
+
+/// JNI: `RustBridge.nativeFsLiveStatusFile(root, suffix)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsLiveStatusFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    suffix: JString,
+) -> jstring {
+    let (Some(root), Some(suffix)) = (get_string(&mut env, &root), get_string(&mut env, &suffix))
+    else {
+        return std::ptr::null_mut();
+    };
+    let p = file_store::live_status_file(Path::new(&root), &suffix);
+    new_jstring(&mut env, &p.to_string_lossy())
+}
+
+/// JNI: `RustBridge.nativeFsSnapStuckFile(root, suffix)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsSnapStuckFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    suffix: JString,
+) -> jstring {
+    let (Some(root), Some(suffix)) = (get_string(&mut env, &root), get_string(&mut env, &suffix))
+    else {
+        return std::ptr::null_mut();
+    };
+    let p = file_store::snap_stuck_file(Path::new(&root), &suffix);
+    new_jstring(&mut env, &p.to_string_lossy())
+}
+
+/// JNI: `RustBridge.nativeFsResolveFile(root, space, rel, mustBeDir)` —
+/// path hasil atau null (di luar root / tidak ada / bukan folder).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsResolveFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    space: JString,
+    rel: JString,
+    must_be_dir: jboolean,
+) -> jstring {
+    let (Some(root), Some(space), Some(rel)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &space),
+        get_string(&mut env, &rel),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match api_routes::resolve_file(Path::new(&root), &space, &rel, must_be_dir != 0) {
+        Some(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsResolveUnderRoot(root, partsJson)` — path
+/// kanonis di bawah root, atau null bila keluar root / gagal. partsJson
+/// = JSON array string ["a","b"].
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsResolveUnderRoot(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    parts_json: JString,
+) -> jstring {
+    let (Some(root), Some(parts_json)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &parts_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let parts: Vec<String> = serde_json::from_str(&parts_json).unwrap_or_default();
+    let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+    match file_store::resolve_under_root(Path::new(&root), &refs) {
+        Some(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeFsIsUnderRoot(root, file)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsIsUnderRoot(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    file: JString,
+) -> jboolean {
+    let (Some(root), Some(file)) = (get_string(&mut env, &root), get_string(&mut env, &file))
+    else {
+        return 0;
+    };
+    file_store::is_under_root(Path::new(&root), Path::new(&file)) as jboolean
+}
+
+// ---------- ApiServer: transport ----------
+
+/// JNI: `RustBridge.nativeApiRouteKind(method, rawUrl)` — path rute yang
+/// cocok ("/prompt", ...) atau "" bila tidak dikenal / method salah
+/// (Kotlin: 404 "rute tidak dikenal").
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiRouteKind(
+    mut env: JNIEnv,
+    _class: JClass,
+    method: JString,
+    raw_url: JString,
+) -> jstring {
+    let (Some(method), Some(raw_url)) = (
+        get_string(&mut env, &method),
+        get_string(&mut env, &raw_url),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let m = api_http::Method::parse(&method.to_ascii_uppercase());
+    match api_http::route_kind(m, &raw_url) {
+        api_http::RouteMatch::Found(r) => new_jstring(&mut env, r.path()),
+        api_http::RouteMatch::NotFound => new_jstring(&mut env, ""),
+    }
+}
+
+/// JNI: `RustBridge.nativeApiBodyCap(method, path)` — batas body byte.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiBodyCap(
+    mut env: JNIEnv,
+    _class: JClass,
+    method: JString,
+    path: JString,
+) -> jlong {
+    let (Some(method), Some(path)) = (get_string(&mut env, &method), get_string(&mut env, &path))
+    else {
+        return 0;
+    };
+    api_http::body_cap_for(api_http::Method::parse(&method.to_ascii_uppercase()), &path)
+}
+
+/// JNI: `RustBridge.nativeApiCheckAuth(authHeader, token)` — header boleh null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiCheckAuth(
+    mut env: JNIEnv,
+    _class: JClass,
+    auth_header: JString,
+    token: JString,
+) -> jboolean {
+    let header = get_string_nullable(&mut env, &auth_header);
+    let Some(token) = get_string(&mut env, &token) else {
+        return 0;
+    };
+    api_http::check_auth(header.as_deref(), &token) as jboolean
+}
+
+/// JNI: `RustBridge.nativeApiParseQuery(query)` — JSON object
+/// {"k":"v"} (duplikat: yang terakhir menang, seperti map Kotlin),
+/// atau null bila '%' rusak (Kotlin: 500 "internal error").
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiParseQuery(
+    mut env: JNIEnv,
+    _class: JClass,
+    query: JString,
+) -> jstring {
+    let Some(query) = get_string(&mut env, &query) else {
+        return std::ptr::null_mut();
+    };
+    match api_http::parse_query(&query) {
+        Ok(pairs) => {
+            let mut obj = serde_json::Map::new();
+            for (k, v) in pairs {
+                obj.insert(k, serde_json::Value::String(v));
+            }
+            let json = serde_json::to_string(&serde_json::Value::Object(obj))
+                .unwrap_or_else(|_| "{}".to_string());
+            new_jstring(&mut env, &json)
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Pasangan kunci-nilai dari JSON object {"k":"v"} (untuk query_int).
+fn pairs_from_json(s: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(s) {
+        for (k, v) in map {
+            if let serde_json::Value::String(v) = v {
+                out.push((k, v));
+            }
+        }
+    }
+    out
+}
+
+/// JNI: `RustBridge.nativeApiQueryInt(queryJson, key, default)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueryInt(
+    mut env: JNIEnv,
+    _class: JClass,
+    query_json: JString,
+    key: JString,
+    default: jint,
+) -> jint {
+    let (Some(query_json), Some(key)) = (
+        get_string(&mut env, &query_json),
+        get_string(&mut env, &key),
+    ) else {
+        return default;
+    };
+    let pairs = pairs_from_json(&query_json);
+    api_http::query_int(&pairs, &key, default)
+}
+
+/// JNI: `RustBridge.nativeApiErrJson(message)` — `{"error":"..."}`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiErrJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    message: JString,
+) -> jstring {
+    let Some(message) = get_string(&mut env, &message) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_http::err_json(&message))
+}
+
+/// JNI: `RustBridge.nativeApiResponseHead(status, contentType, bodyLen)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiResponseHead(
+    mut env: JNIEnv,
+    _class: JClass,
+    status: jint,
+    content_type: JString,
+    body_len: jlong,
+) -> jstring {
+    let Some(content_type) = get_string(&mut env, &content_type) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_http::response_head(status, &content_type, body_len as usize),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiDownloadDisposition(fileName)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDownloadDisposition(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_name: JString,
+) -> jstring {
+    let Some(file_name) = get_string(&mut env, &file_name) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_http::download_disposition(&file_name))
+}
+
+/// JNI: `RustBridge.nativeApiParseRequestLine(line)` — "METHOD\nTARGET"
+/// atau null bila < 2 bagian (400 "bad request").
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiParseRequestLine(
+    mut env: JNIEnv,
+    _class: JClass,
+    line: JString,
+) -> jstring {
+    let Some(line) = get_string(&mut env, &line) else {
+        return std::ptr::null_mut();
+    };
+    match api_http::parse_request_line(&line) {
+        Some((m, t)) => new_jstring(&mut env, &format!("{}\n{}", m, t)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeApiParseHeaderLine(line)` — "key\nvalue" atau
+/// null bila tidak ada ':' di posisi > 0.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiParseHeaderLine(
+    mut env: JNIEnv,
+    _class: JClass,
+    line: JString,
+) -> jstring {
+    let Some(line) = get_string(&mut env, &line) else {
+        return std::ptr::null_mut();
+    };
+    match api_http::parse_header_line(&line) {
+        Some((k, v)) => new_jstring(&mut env, &format!("{}\n{}", k, v)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeApiIsChunked(transferEncoding)` — nilai header
+/// boleh null (false).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiIsChunked(
+    mut env: JNIEnv,
+    _class: JClass,
+    transfer_encoding: JString,
+) -> jboolean {
+    let value = get_string_nullable(&mut env, &transfer_encoding).unwrap_or_default();
+    value.to_ascii_lowercase().contains("chunked") as jboolean
+}
+
+/// JNI: `RustBridge.nativeApiContentLength(headerValue)` — nilai header
+/// boleh null (0); tidak bisa di-parse -> 0; negatif diteruskan.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiContentLength(
+    mut env: JNIEnv,
+    _class: JClass,
+    header_value: JString,
+) -> jint {
+    let value = get_string_nullable(&mut env, &header_value);
+    match value {
+        Some(v) => v.parse::<i32>().unwrap_or(0),
+        None => 0,
+    }
+}
+
+/// JNI: `RustBridge.nativeApiAuthRecord(stateJson, nowMs, ok)` — satu
+/// panggilan mencakup `isAuthRateLimited` + `recordFailedAuth`:
+/// balik `"outcome|stateJson"`; outcome = "allowed" | "blocked" |
+/// "just_blocked" | "failed:N". stateJson rusak -> default (kosong).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiAuthRecord(
+    mut env: JNIEnv,
+    _class: JClass,
+    state_json: JString,
+    now_ms: jlong,
+    ok: jboolean,
+) -> jstring {
+    let state_json = get_string(&mut env, &state_json).unwrap_or_default();
+    let mut state: api_http::AuthRateState = serde_json::from_str(&state_json).unwrap_or_default();
+    let outcome = state.record(now_ms, ok != 0);
+    let outcome_s = match outcome {
+        api_http::AuthOutcome::Allowed => "allowed".to_string(),
+        api_http::AuthOutcome::Blocked => "blocked".to_string(),
+        api_http::AuthOutcome::JustBlocked => "just_blocked".to_string(),
+        api_http::AuthOutcome::Failed(n) => format!("failed:{}", n),
+    };
+    let new_state = serde_json::to_string(&state).unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &format!("{}|{}", outcome_s, new_state))
+}
+
+// ---------- ApiServer: validator ----------
+
+/// JNI: `RustBridge.nativeApiValidateOpen(body, registryJson)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateOpen(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+) -> jstring {
+    let (Some(body), Some(registry_json)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_routes::validate_open(&body, &registry_json))
+}
+
+/// JNI: `RustBridge.nativeApiValidateGuard(body, registryJson)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateGuard(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+) -> jstring {
+    let (Some(body), Some(registry_json)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_routes::validate_guard(&body, &registry_json))
+}
+
+/// JNI: `RustBridge.nativeApiShedTargetState(live, foreground, markerMs, nowMs)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiShedTargetState(
+    mut env: JNIEnv,
+    _class: JClass,
+    live: jboolean,
+    foreground: jboolean,
+    marker_ms: jlong,
+    now_ms: jlong,
+) -> jstring {
+    let state = api_routes::shed_target_state(live != 0, foreground != 0, marker_ms, now_ms);
+    new_jstring(&mut env, state)
+}
+
+/// JNI: `RustBridge.nativeApiGuardShedResponse(state, slot)` — packed ApiResponse.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiGuardShedResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString,
+    slot: jint,
+) -> jstring {
+    let Some(state) = get_string(&mut env, &state) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::guard_shed_response(&state, slot)),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidateUploadQuery(folder, name)` — envelope
+/// {"ok":true,"folder":...,"name":...} atau {"ok":false,"code":400,...}.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateUploadQuery(
+    mut env: JNIEnv,
+    _class: JClass,
+    folder: JString,
+    name: JString,
+) -> jstring {
+    let (Some(folder), Some(name)) = (get_string(&mut env, &folder), get_string(&mut env, &name))
+    else {
+        return std::ptr::null_mut();
+    };
+    let envelope = match api_routes::validate_upload_query(&folder, &name) {
+        Ok((f, n)) => serde_json::json!({"ok": true, "folder": f, "name": n}).to_string(),
+        Err(r) => api_routes::fail_envelope(r.status, &extract_error_message(&r.body)),
+    };
+    new_jstring(&mut env, &envelope)
+}
+
+/// Ambil "message" dari body `{"error":"..."}` untuk envelope gagal.
+fn extract_error_message(err_body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(err_body)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "error".to_string())
+}
+
+/// JNI: `RustBridge.nativeApiUploadSuccessJson(name, folder, size)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiUploadSuccessJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    folder: JString,
+    size: jlong,
+) -> jstring {
+    let (Some(name), Some(folder)) = (get_string(&mut env, &name), get_string(&mut env, &folder))
+    else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::upload_success_json(&name, &folder, size),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidateStage(body)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateStage(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+) -> jstring {
+    let Some(body) = get_string(&mut env, &body) else {
+        return std::ptr::null_mut();
+    };
+    let envelope = match api_routes::validate_stage(&body) {
+        Ok((space, path, move_)) => {
+            serde_json::json!({"ok": true, "space": space, "path": path, "move": move_}).to_string()
+        }
+        Err(e) => e,
+    };
+    new_jstring(&mut env, &envelope)
+}
+
+/// JNI: `RustBridge.nativeApiStageExecute(root, space, path, move)` — packed.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStageExecute(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    space: JString,
+    path: JString,
+    move_: jboolean,
+) -> jstring {
+    let (Some(root), Some(space), Some(path)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &space),
+        get_string(&mut env, &path),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::stage_execute(
+            Path::new(&root),
+            &space,
+            &path,
+            move_ != 0,
+        )),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidateDelete(body)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateDelete(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+) -> jstring {
+    let Some(body) = get_string(&mut env, &body) else {
+        return std::ptr::null_mut();
+    };
+    let envelope = match api_routes::validate_delete(&body) {
+        Ok((space, path)) => {
+            serde_json::json!({"ok": true, "space": space, "path": path}).to_string()
+        }
+        Err(e) => e,
+    };
+    new_jstring(&mut env, &envelope)
+}
+
+/// JNI: `RustBridge.nativeApiDeleteExecute(root, space, path)` — packed.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDeleteExecute(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    space: JString,
+    path: JString,
+) -> jstring {
+    let (Some(root), Some(space), Some(path)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &space),
+        get_string(&mut env, &path),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::delete_execute(Path::new(&root), &space, &path)),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidatePrompt(body, registryJson, root)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidatePrompt(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+    root: JString,
+) -> jstring {
+    let (Some(body), Some(registry_json), Some(root)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+        get_string(&mut env, &root),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::validate_prompt(&body, &registry_json, Path::new(&root)),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidateTts(body, registryJson)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateTts(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+) -> jstring {
+    let (Some(body), Some(registry_json)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_routes::validate_tts(&body, &registry_json))
+}
+
+/// JNI: `RustBridge.nativeApiValidateTtsRecord(body, registryJson, nowMs)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateTtsRecord(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+    now_ms: jlong,
+) -> jstring {
+    let (Some(body), Some(registry_json)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::validate_tts_record(&body, &registry_json, now_ms),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidateStudio(body, registryJson, root)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateStudio(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+    root: JString,
+) -> jstring {
+    let (Some(body), Some(registry_json), Some(root)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+        get_string(&mut env, &root),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::validate_studio(&body, &registry_json, Path::new(&root)),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidateNavigate(body, registryJson)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateNavigate(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+) -> jstring {
+    let (Some(body), Some(registry_json)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::validate_navigate(&body, &registry_json),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiValidateFreeze(body, registryJson)` — envelope.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateFreeze(
+    mut env: JNIEnv,
+    _class: JClass,
+    body: JString,
+    registry_json: JString,
+) -> jstring {
+    let (Some(body), Some(registry_json)) = (
+        get_string(&mut env, &body),
+        get_string(&mut env, &registry_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::validate_freeze(&body, &registry_json),
+    )
+}
+
+// ---------- ApiServer: balasan + GET ----------
+
+/// JNI: `RustBridge.nativeApiOpenResponse(name, slot, visible, overlay)` — packed.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiOpenResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    slot: jint,
+    visible: jboolean,
+    overlay: jboolean,
+) -> jstring {
+    let Some(name) = get_string(&mut env, &name) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::open_response(
+            &name,
+            slot,
+            visible != 0,
+            overlay != 0,
+        )),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiNavigateResponse(name, slot, url, visible, overlay)` — packed.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiNavigateResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    slot: jint,
+    url: JString,
+    visible: jboolean,
+    overlay: jboolean,
+) -> jstring {
+    let (Some(name), Some(url)) = (get_string(&mut env, &name), get_string(&mut env, &url)) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::navigate_response(
+            &name,
+            slot,
+            &url,
+            visible != 0,
+            overlay != 0,
+        )),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiQueuedResponse(name, slot, visible, overlay, filesJson)` —
+/// packed 202. filesJson: JSON array string atau null (rute /tts).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    slot: jint,
+    visible: jboolean,
+    overlay: jboolean,
+    files_json: JString,
+) -> jstring {
+    let Some(name) = get_string(&mut env, &name) else {
+        return std::ptr::null_mut();
+    };
+    let files: Option<Vec<String>> =
+        get_string_nullable(&mut env, &files_json).and_then(|s| serde_json::from_str(&s).ok());
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::queued_response(
+            &name,
+            slot,
+            visible != 0,
+            overlay != 0,
+            files.as_deref(),
+        )),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiTtsRecordResponse(slot, file, visible, overlay)` — packed 202.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiTtsRecordResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    slot: jint,
+    file: JString,
+    visible: jboolean,
+    overlay: jboolean,
+) -> jstring {
+    let Some(file) = get_string(&mut env, &file) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::tts_record_response(
+            slot,
+            &file,
+            visible != 0,
+            overlay != 0,
+        )),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiStudioResponse(name, slot, action, visible, overlay)` — packed 202.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStudioResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    slot: jint,
+    action: JString,
+    visible: jboolean,
+    overlay: jboolean,
+) -> jstring {
+    let (Some(name), Some(action)) = (get_string(&mut env, &name), get_string(&mut env, &action))
+    else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::studio_response(
+            &name,
+            slot,
+            &action,
+            visible != 0,
+            overlay != 0,
+        )),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiFreezeResponse(slot, frozen)` — JSON body (200).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiFreezeResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    slot: jint,
+    frozen: jboolean,
+) -> jstring {
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::freeze_response(slot, frozen != 0)),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiPingJson(version, build)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiPingJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    version: JString,
+    build: jlong,
+) -> jstring {
+    let Some(version) = get_string(&mut env, &version) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_routes::ping_json(&version, build))
+}
+
+/// JNI: `RustBridge.nativeApiGuardFieldsJson(guardStateJson, heartbeatMs, memAvailMb, memLow, nowMs)` —
+/// guardStateJson boleh null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiGuardFieldsJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    guard_state_json: JString,
+    heartbeat_ms: jlong,
+    mem_avail_mb: jlong,
+    mem_low: jboolean,
+    now_ms: jlong,
+) -> jstring {
+    let guard_state = get_string_nullable(&mut env, &guard_state_json);
+    let v = api_routes::guard_fields_json(
+        guard_state.as_deref(),
+        heartbeat_ms,
+        mem_avail_mb,
+        mem_low != 0,
+        now_ms,
+    );
+    new_jstring(&mut env, &v.to_string())
+}
+
+/// JNI: `RustBridge.nativeApiGuardJson(guardFieldsJson, fgsJson)` — fgsJson boleh null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiGuardJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    guard_fields_json: JString,
+    fgs_json: JString,
+) -> jstring {
+    let (Some(guard_fields_json), fgs_json) = (
+        get_string(&mut env, &guard_fields_json),
+        get_string_nullable(&mut env, &fgs_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let fields: serde_json::Value = match serde_json::from_str(&guard_fields_json) {
+        Ok(v) => v,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::guard_json(fields, fgs_json.as_deref()),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiStatusJson(version, build, overlay, liveIntervalMs, guardFieldsJson, spacesJson)` —
+/// null bila salah satu JSON tidak bisa di-parse (fallback legacy).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStatusJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    version: JString,
+    build: jlong,
+    overlay: jboolean,
+    live_interval_ms: jlong,
+    guard_fields_json: JString,
+    spaces_json: JString,
+) -> jstring {
+    let (Some(version), Some(guard_fields_json), Some(spaces_json)) = (
+        get_string(&mut env, &version),
+        get_string(&mut env, &guard_fields_json),
+        get_string(&mut env, &spaces_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let (Ok(fields), Ok(spaces)) = (
+        serde_json::from_str::<serde_json::Value>(&guard_fields_json),
+        serde_json::from_str::<serde_json::Value>(&spaces_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::status_json(
+            &version,
+            build,
+            overlay != 0,
+            live_interval_ms,
+            fields,
+            spaces,
+        ),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiSpacesJson(root, filesDir, registryJson, procsCsv, fgsJson, frozenCsv, nowMs)` —
+/// fgsJson boleh null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiSpacesJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    files_dir: JString,
+    registry_json: JString,
+    procs_csv: JString,
+    fgs_json: JString,
+    frozen_csv: JString,
+    now_ms: jlong,
+) -> jstring {
+    let (Some(root), Some(files_dir), Some(registry_json), Some(procs_csv), Some(frozen_csv)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &files_dir),
+        get_string(&mut env, &registry_json),
+        get_string(&mut env, &procs_csv),
+        get_string(&mut env, &frozen_csv),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let fgs_json = get_string_nullable(&mut env, &fgs_json);
+    let v = api_routes::spaces_json(
+        Path::new(&root),
+        Path::new(&files_dir),
+        &registry_json,
+        &procs_csv,
+        fgs_json.as_deref(),
+        &frozen_csv,
+        now_ms,
+    );
+    new_jstring(&mut env, &v.to_string())
+}
+
+/// JNI: `RustBridge.nativeApiPageEnrich(content, nowMs)` — packed; content
+/// boleh null (file tidak ada -> {"status":"none"}).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiPageEnrich(
+    mut env: JNIEnv,
+    _class: JClass,
+    content: JString,
+    now_ms: jlong,
+) -> jstring {
+    let content = get_string_nullable(&mut env, &content);
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::page_enrich(content.as_deref(), now_ms)),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiStatusFileRead(content)` — packed; content
+/// boleh null (file tidak ada -> {"status":"none"}).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStatusFileRead(
+    mut env: JNIEnv,
+    _class: JClass,
+    content: JString,
+) -> jstring {
+    let content = get_string_nullable(&mut env, &content);
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::status_file_read(content.as_deref())),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiStatusFileNew(status, detail, updatedMs, file)` —
+/// file boleh null (tts-record mengisinya).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStatusFileNew(
+    mut env: JNIEnv,
+    _class: JClass,
+    status: JString,
+    detail: JString,
+    updated_ms: jlong,
+    file: JString,
+) -> jstring {
+    let (Some(status), Some(detail)) =
+        (get_string(&mut env, &status), get_string(&mut env, &detail))
+    else {
+        return std::ptr::null_mut();
+    };
+    let file = get_string_nullable(&mut env, &file);
+    new_jstring(
+        &mut env,
+        &api_routes::status_file_new(&status, &detail, updated_ms, file.as_deref()),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiFilesResponse(root, space, rel)` — packed.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiFilesResponse(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    space: JString,
+    rel: JString,
+) -> jstring {
+    let (Some(root), Some(space), Some(rel)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &space),
+        get_string(&mut env, &rel),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &pack_response(api_routes::files_response(Path::new(&root), &space, &rel)),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiDownloadHead(root, space, rel)` — envelope
+/// {"ok":true,"path":...,"size":...,"mime":...,"disposition":...} atau
+/// {"ok":false,"code":404,"message":"file tidak ketemu"}.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDownloadHead(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    space: JString,
+    rel: JString,
+) -> jstring {
+    let (Some(root), Some(space), Some(rel)) = (
+        get_string(&mut env, &root),
+        get_string(&mut env, &space),
+        get_string(&mut env, &rel),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let envelope = match api_routes::download_head(Path::new(&root), &space, &rel) {
+        Ok(h) => serde_json::json!({
+            "ok": true,
+            "path": h.path.to_string_lossy(),
+            "size": h.size,
+            "mime": h.mime,
+            "disposition": h.disposition,
+        })
+        .to_string(),
+        Err(r) => api_routes::fail_envelope(r.status, &extract_error_message(&r.body)),
+    };
+    new_jstring(&mut env, &envelope)
+}
+
+/// JNI: `RustBridge.nativeApiThumbPath(root, suffix)` — path atau null.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiThumbPath(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    suffix: JString,
+) -> jstring {
+    let (Some(root), Some(suffix)) = (get_string(&mut env, &root), get_string(&mut env, &suffix))
+    else {
+        return std::ptr::null_mut();
+    };
+    match api_routes::thumb_path(Path::new(&root), &suffix) {
+        Some(p) => new_jstring(&mut env, &p.to_string_lossy()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeApiSanitizeRecordFileName(raw, slot, nowMs)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiSanitizeRecordFileName(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    slot: jint,
+    now_ms: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::sanitize_record_file_name(&raw, slot, now_ms),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiWatchPickupFile(kind, suffix)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiWatchPickupFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    kind: JString,
+    suffix: JString,
+) -> jstring {
+    let (Some(kind), Some(suffix)) = (get_string(&mut env, &kind), get_string(&mut env, &suffix))
+    else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_routes::watch_pickup_file(&kind, &suffix))
+}
+
+/// JNI: `RustBridge.nativeApiWatchPickupReason(overlay)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiWatchPickupReason(
+    mut env: JNIEnv,
+    _class: JClass,
+    overlay: jboolean,
+) -> jstring {
+    new_jstring(&mut env, api_routes::watch_pickup_reason(overlay != 0))
+}
+
+/// JNI: `RustBridge.nativeApiWatchPickupShouldFail(status, updated, queuedAt)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiWatchPickupShouldFail(
+    mut env: JNIEnv,
+    _class: JClass,
+    status: JString,
+    updated: jlong,
+    queued_at: jlong,
+) -> jboolean {
+    let Some(status) = get_string(&mut env, &status) else {
+        return 0;
+    };
+    api_routes::watch_pickup_should_fail(&status, updated, queued_at) as jboolean
+}
+
+/// JNI: `RustBridge.nativeApiLogLine(nowMs, method, path, status, remotePort)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiLogLine(
+    mut env: JNIEnv,
+    _class: JClass,
+    now_ms: jlong,
+    method: JString,
+    path: JString,
+    status: jint,
+    remote_port: jlong,
+) -> jstring {
+    let (Some(method), Some(path)) = (get_string(&mut env, &method), get_string(&mut env, &path))
+    else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_routes::api_log_line(now_ms, &method, &path, status, remote_port),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiLogShouldRotate(fileLen)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiLogShouldRotate(
+    _env: JNIEnv,
+    _class: JClass,
+    file_len: jlong,
+) -> jboolean {
+    api_routes::api_log_should_rotate(file_len as u64) as jboolean
+}
+
+/// JNI: `RustBridge.nativeApiValidSchedule(schedule)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidSchedule(
+    mut env: JNIEnv,
+    _class: JClass,
+    schedule: JString,
+) -> jboolean {
+    let Some(schedule) = get_string(&mut env, &schedule) else {
+        return 0;
+    };
+    api_routes::valid_schedule(&schedule) as jboolean
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
