@@ -5504,7 +5504,8 @@ abstract class BrowserActivity : AppCompatActivity() {
             } else {
                 "${dp[1]}/${dp[2]}/${dp[0]}"
             }
-        }        writeStudioStatus("running", "mengisi tanggal + jam tayang ($schedule)")
+        }
+        writeStudioStatus("running", "mengisi tanggal + jam tayang ($schedule)")
         webView.evaluateJavascript(studioFillJs("date", dateText)) { raw ->
             val filled = (raw?.trim()?.removeSurrounding("\"") ?: "").split("|")
             val dateVal = filled.getOrNull(1) ?: ""
