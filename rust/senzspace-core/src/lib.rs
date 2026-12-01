@@ -2351,6 +2351,1064 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardSlotForSuffix(
     guard::slot_for_suffix(&suffix).unwrap_or(-1)
 }
 
+// ---- Fase 4: eksekutor prompt/TTS/Studio (profile-core executor + executor_js) ----
+// Logika murni BrowserActivity.kt ke Rust; Kotlin jadi delegasi tipis
+// dengan fallback ke implementasi Kotlin lama bila native gagal.
+// Format packed di batas JNI (lihat executor.rs / executor_js.rs):
+// - builder JS: String penuh, null bila argumen wajib bukan string
+//   (Kotlin: NPE di batas -> catch Throwable -> legacy*).
+// - pasangan (code, detail): "<code>\n<detail>".
+// - PromptSend: "<code>|<occ>|<turns>".
+// - TtsDiagnose: JSON {"decision","taCount","modelText","taLabels","urlPath"}.
+// - parse_schedule: "ok|<date>|<time>" / "err|<pesan>".
+// - record_gate: "<verdict>|<detail>".
+// - blob_diag_update: JSON keadaan (masuk JSON, keluar JSON).
+// - parse_page_snapshot / parse_studio_dashboard: JSON hasil, null bila
+//   field kurang (Kotlin: abaikan / retry seperti sebelumnya).
+// WebView, evaluasi JS, dispatchTouchEvent/tap, dan efek samping Android
+// TETAP di Kotlin — Rust hanya memutuskan + membangun string.
+use jni::objects::JByteArray;
+use jni::sys::jdouble;
+use profile_core::{executor, executor_js};
+
+/// Ambil byte[] Java; null / gagal -> vec kosong.
+fn get_bytes(env: &mut JNIEnv, arr: &JByteArray) -> Vec<u8> {
+    if arr.as_raw().is_null() {
+        return Vec::new();
+    }
+    env.convert_byte_array(arr).unwrap_or_default()
+}
+
+/// Format packed pasangan: `"<a>\n<b>"`.
+fn pack_pair(a: &str, b: &str) -> String {
+    format!("{}\n{}", a, b)
+}
+
+macro_rules! jni_str1 {
+    ($name:ident, $arg:ident, $call:expr) => {
+        #[no_mangle]
+        pub extern "system" fn $name(
+            mut env: JNIEnv,
+            _class: JClass,
+            $arg: JString,
+        ) -> jstring {
+            let Some($arg) = get_string(&mut env, &$arg) else {
+                return std::ptr::null_mut();
+            };
+            new_jstring(&mut env, &$call)
+        }
+    };
+}
+
+macro_rules! jni_str0 {
+    ($name:ident, $call:expr) => {
+        #[no_mangle]
+        pub extern "system" fn $name(mut env: JNIEnv, _class: JClass) -> jstring {
+            new_jstring(&mut env, &$call)
+        }
+    };
+}
+
+// JNI: `RustBridge.nativeExecutorPageSnapshotJs()` — JS snapshot halaman.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorPageSnapshotJs,
+    executor_js::page_snapshot_js()
+);
+
+// JNI: `RustBridge.nativeExecutorPromptProject(project)` — JS buka project.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptProject,
+    project,
+    executor_js::prompt_project_js(&project)
+);
+
+// JNI: `RustBridge.nativeExecutorPromptPickProject(project)` — JS klik nama project.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptPickProject,
+    project,
+    executor_js::prompt_pick_project_js(&project)
+);
+
+// JNI: `RustBridge.nativeExecutorPromptProjectUrl()` — JS baca URL project.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptProjectUrl,
+    executor_js::prompt_project_url_js()
+);
+
+// JNI: `RustBridge.nativeExecutorPromptDiagnose()` — JS diagnose composer.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptDiagnose,
+    executor_js::prompt_diagnose_js()
+);
+
+// JNI: `RustBridge.nativeExecutorPromptAttachMenuItem()` — JS item menu attach.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptAttachMenuItem,
+    executor_js::prompt_attach_menu_item_js()
+);
+
+// JNI: `RustBridge.nativeExecutorPromptAttachButton()` — JS tombol attach.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptAttachButton,
+    executor_js::prompt_attach_button_js()
+);
+
+// JNI: `RustBridge.nativeExecutorPromptCheckAttached(namesJson)` — JS cek chip lampiran.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptCheckAttached,
+    names_json,
+    executor_js::prompt_check_attached_js(&names_json)
+);
+
+// JNI: `RustBridge.nativeExecutorPromptFill(text)` — JS isi kolom chat.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptFill,
+    text,
+    executor_js::prompt_fill_js(&text)
+);
+
+// JNI: `RustBridge.nativeExecutorPromptFillVerify(text)` — JS verifikasi isi kolom.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptFillVerify,
+    text,
+    executor_js::prompt_fill_verify_js(&text)
+);
+
+// JNI: `RustBridge.nativeExecutorPromptSend(text)` — JS klik Send + sidik jari.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorPromptSend,
+    text,
+    executor_js::prompt_send_js(&text)
+);
+
+/// JNI: `RustBridge.nativeExecutorPromptVerifySend(text, occBefore, turnsBefore)` — JS verifikasi kirim.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorPromptVerifySend(
+    mut env: JNIEnv,
+    _class: JClass,
+    text: JString,
+    occ_before: jlong,
+    turns_before: jlong,
+) -> jstring {
+    let Some(text) = get_string(&mut env, &text) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &executor_js::prompt_verify_send_js(&text, occ_before, turns_before),
+    )
+}
+
+// JNI: `RustBridge.nativeExecutorTtsDiagnose()` — JS diagnose halaman TTS.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsDiagnose,
+    executor_js::tts_diagnose_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsModelFlow()` — JS alur pilih model (Run settings).
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsModelFlow,
+    executor_js::tts_model_flow_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsPickModelCard(model)` — JS klik kartu model.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsPickModelCard,
+    model,
+    executor_js::tts_pick_model_card_js(&model)
+);
+
+// JNI: `RustBridge.nativeExecutorTtsPickModelEntry(model)` — JS klik entri model di menu.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsPickModelEntry,
+    model,
+    executor_js::tts_pick_model_entry_js(&model)
+);
+
+// JNI: `RustBridge.nativeExecutorTtsCreateDialog()` — JS klik "Create new dialog".
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsCreateDialog,
+    executor_js::tts_create_dialog_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsDumpInventory()` — JS dump inventaris halaman TTS.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsDumpInventory,
+    executor_js::tts_dump_inventory_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsDumpMenu()` — JS dump isi menu.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsDumpMenu,
+    executor_js::tts_dump_menu_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsClickStyle(probe)` — JS klik tombol Style.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsClickStyle,
+    probe,
+    executor_js::tts_click_style_js(&probe)
+);
+
+// JNI: `RustBridge.nativeExecutorTtsStyleButtonLabel(probe)` — JS baca label tombol Style.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsStyleButtonLabel,
+    probe,
+    executor_js::tts_style_button_label_js(&probe)
+);
+
+// JNI: `RustBridge.nativeExecutorTtsDumpButtons()` — JS dump label tombol.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsDumpButtons,
+    executor_js::tts_dump_buttons_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsStyleValue()` — JS baca nilai kolom Style.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsStyleValue,
+    executor_js::tts_style_value_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsStyleFieldFind()` — JS cari kolom Style.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsStyleFieldFind,
+    executor_js::tts_style_field_find_js()
+);
+
+/// JNI: `RustBridge.nativeExecutorTtsFill(role, text)` — JS isi kolom TTS (voice/script).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorTtsFill(
+    mut env: JNIEnv,
+    _class: JClass,
+    role: JString,
+    text: JString,
+) -> jstring {
+    let (Some(role), Some(text)) = (
+        get_string(&mut env, &role),
+        get_string(&mut env, &text),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &executor_js::tts_fill_js(&role, &text))
+}
+
+// JNI: `RustBridge.nativeExecutorTtsClickStyleField()` — JS klik kotak Style.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsClickStyleField,
+    executor_js::tts_click_style_field_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsStyleFieldRect()` — JS rect kotak Style.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsStyleFieldRect,
+    executor_js::tts_style_field_rect_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsStyleFieldState()` — JS state kotak Style.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsStyleFieldState,
+    executor_js::tts_style_field_state_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsDumpStyle()` — JS dump anatomi kolom Style.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsDumpStyle,
+    executor_js::tts_dump_style_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsCloseSpeakerSheet()` — JS tutup sheet Speaker.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsCloseSpeakerSheet,
+    executor_js::tts_close_speaker_sheet_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsDownloadButtonRect()` — JS rect tombol Download.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsDownloadButtonRect,
+    executor_js::tts_download_button_rect_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsSpeaker()` — JS baca speaker aktif.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsSpeaker,
+    executor_js::tts_speaker_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsPickSpeaker(name)` — JS pilih speaker.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsPickSpeaker,
+    name,
+    executor_js::tts_pick_speaker_js(&name)
+);
+
+// JNI: `RustBridge.nativeExecutorTtsRun()` — JS klik Run.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsRun,
+    executor_js::tts_run_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsDone()` — JS cek VO selesai (dl|ready).
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsDone,
+    executor_js::tts_done_js()
+);
+
+// JNI: `RustBridge.nativeExecutorDirectRecord(fileName)` — JS rekam langsung /tts-record.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorDirectRecord,
+    file_name,
+    executor_js::direct_record_js(&file_name)
+);
+
+/// JNI: `RustBridge.nativeExecutorStudioButton(mode, labelsJson, dialogScope)` — JS klik tombol Studio.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioButton(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+    labels_json: JString,
+    dialog_scope: jboolean,
+) -> jstring {
+    let (Some(mode), Some(labels_json)) = (
+        get_string(&mut env, &mode),
+        get_string(&mut env, &labels_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &executor_js::studio_button_js(&mode, &labels_json, dialog_scope != 0),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorStudioRadio(labelsJson, dialogScope)` — JS klik radio Studio.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioRadio(
+    mut env: JNIEnv,
+    _class: JClass,
+    labels_json: JString,
+    dialog_scope: jboolean,
+) -> jstring {
+    let Some(labels_json) = get_string(&mut env, &labels_json) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &executor_js::studio_radio_js(&labels_json, dialog_scope != 0),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorStudioFill(role, text)` — JS isi kolom Studio.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioFill(
+    mut env: JNIEnv,
+    _class: JClass,
+    role: JString,
+    text: JString,
+) -> jstring {
+    let (Some(role), Some(text)) = (
+        get_string(&mut env, &role),
+        get_string(&mut env, &text),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &executor_js::studio_fill_js(&role, &text))
+}
+
+// JNI: `RustBridge.nativeExecutorStudioDump()` — JS dump kontrol Studio.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioDump,
+    executor_js::studio_dump_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioDashboard()` — JS urai dasbor Studio.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioDashboard,
+    executor_js::studio_dashboard_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioDashboardReady()` — JS cek dasbor siap.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioDashboardReady,
+    executor_js::studio_dashboard_ready_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioInterstitial()` — JS probe interstitial Studio.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioInterstitial,
+    executor_js::studio_interstitial_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioDashboardAppeared()` — JS cek dasbor muncul.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioDashboardAppeared,
+    executor_js::studio_dashboard_appeared_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioCreateProbe(labelsJson)` — JS probe tombol Create.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioCreateProbe,
+    labels_json,
+    executor_js::studio_create_probe_js(&labels_json)
+);
+
+// JNI: `RustBridge.nativeExecutorStudioVideos()` — JS daftar Content Studio.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioVideos,
+    executor_js::studio_videos_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioUploadDiagnose()` — JS diagnose upload Studio.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioUploadDiagnose,
+    executor_js::studio_upload_diagnose_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioCreateMenuOpen()` — JS cek menu Create kebuka.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioCreateMenuOpen,
+    executor_js::studio_create_menu_open_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioUploadMenuGone()` — JS cek menu upload hilang.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioUploadMenuGone,
+    executor_js::studio_upload_menu_gone_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioGoContentHref()` — JS href menu Content.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioGoContentHref,
+    executor_js::studio_go_content_href_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioGoContentVerify()` — JS verifikasi halaman Content.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioGoContentVerify,
+    executor_js::studio_go_content_verify_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioSelectFiles(labelsJson)` — JS rect tombol Select files.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioSelectFiles,
+    labels_json,
+    executor_js::studio_select_files_js(&labels_json)
+);
+
+// JNI: `RustBridge.nativeExecutorStudioWaitDialog(fileName)` — JS tunggu dialog upload.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioWaitDialog,
+    file_name,
+    executor_js::studio_wait_dialog_js(&file_name)
+);
+
+// JNI: `RustBridge.nativeExecutorStudioWaitDialogDiag()` — JS diag dialog upload.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioWaitDialogDiag,
+    executor_js::studio_wait_dialog_diag_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioProcessing()` — JS progres pemrosesan video.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioProcessing,
+    executor_js::studio_processing_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioNextVerify(step)` — JS verifikasi langkah Next.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioNextVerify,
+    step,
+    executor_js::studio_next_verify_js(&step)
+);
+
+// JNI: `RustBridge.nativeExecutorStudioNextEnabled()` — JS cek tombol Next aktif.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioNextEnabled,
+    executor_js::studio_next_enabled_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioClickPublishVerify()` — JS verifikasi klik Publish.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioClickPublishVerify,
+    executor_js::studio_click_publish_verify_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioVerifyUploadCheck()` — JS verifikasi upload di Content.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioVerifyUploadCheck,
+    executor_js::studio_verify_upload_check_js()
+);
+
+// JNI: `RustBridge.nativeExecutorStudioEvidenceDiag()` — JS diag bukti gagal Studio.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorStudioEvidenceDiag,
+    executor_js::studio_evidence_diag_js()
+);
+
+// JNI: `RustBridge.nativeExecutorBlobCore()` — JS inti penangkap blob.
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorBlobCore,
+    executor_js::blob_core_js()
+);
+
+// JNI: `RustBridge.nativeExecutorBlobTrap(core)` — JS perangkap iframe (CORE dikutip JSON).
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorBlobTrap,
+    core,
+    executor_js::blob_trap_js(&core)
+);
+
+// JNI: `RustBridge.nativeExecutorBlobInjectScript()` — core + trap (skrip injeksi blob).
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorBlobInjectScript,
+    executor_js::blob_inject_script()
+);
+
+// JNI: `RustBridge.nativeExecutorDownloadBlob(url)` — JS unduh blob + fallback rekam.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorDownloadBlob,
+    url,
+    executor_js::download_blob_js(&url)
+);
+
+// JNI: `RustBridge.nativeExecutorDownloadHttp()` — JS unduh http(s) via
+// WebView + jembatan SenzHttp (template statis, URL lewat __senzDlUrl).
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorDownloadHttp,
+    executor_js::download_http_js()
+);
+
+// JNI: `RustBridge.nativeExecutorJsonQuote(s)` — kutip JSON ala org.json.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorJsonQuote,
+    s,
+    executor::json_quote(&s)
+);
+
+/// JNI: `RustBridge.nativeExecutorJsonStringArray(itemsJson)` — JSON array
+/// string -> `["a","b"]` (org.json); null bila JSON tidak bisa di-parse.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorJsonStringArray(
+    mut env: JNIEnv,
+    _class: JClass,
+    items_json: JString,
+) -> jstring {
+    let Some(items_json) = get_string(&mut env, &items_json) else {
+        return std::ptr::null_mut();
+    };
+    let items: Vec<String> = match serde_json::from_str(&items_json) {
+        Ok(v) => v,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    new_jstring(&mut env, &executor::json_string_array(&refs))
+}
+
+/// JNI: `RustBridge.nativeExecutorRecordGate(captured, duration, chunks, bytes, verdict)` —
+/// lapis kedua gate rekam v0.1.86 §7. Balik "<verdict>|<detail>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorRecordGate(
+    mut env: JNIEnv,
+    _class: JClass,
+    captured_sec: jdouble,
+    duration_sec: jdouble,
+    chunks: jlong,
+    bytes: jlong,
+    verdict: JString,
+) -> jstring {
+    let Some(verdict) = get_string(&mut env, &verdict) else {
+        return std::ptr::null_mut();
+    };
+    let g = executor::record_gate(captured_sec, duration_sec, chunks, bytes, &verdict);
+    new_jstring(
+        &mut env,
+        &format!("{}|{}", g.effective_verdict, g.detail),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorRecordGateOk(captured, duration, bytes, ended, wall)` —
+/// gate `ok` onstop JS directRecordJs (durasi >= 0,5 dtk, v0.1.86 §7).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorRecordGateOk(
+    _env: JNIEnv,
+    _class: JClass,
+    captured_sec: jdouble,
+    duration_sec: jdouble,
+    bytes: jlong,
+    ended: jboolean,
+    wall_sec: jdouble,
+) -> jboolean {
+    executor::record_gate_ok(captured_sec, duration_sec, bytes, ended != 0, wall_sec)
+        as jboolean
+}
+
+// JNI: `RustBridge.nativeExecutorRecordFailMessage(reason)` — pesan gagal rekam.
+jni_str1!(
+    Java_id_senzspace_RustBridge_nativeExecutorRecordFailMessage,
+    reason,
+    executor::record_fail_message(&reason)
+);
+
+/// JNI: `RustBridge.nativeExecutorParseFallbackDuration(s)` — durasi detik (rusak -> 60).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorParseFallbackDuration(
+    mut env: JNIEnv,
+    _class: JClass,
+    s: JString,
+) -> jlong {
+    let Some(s) = get_string(&mut env, &s) else {
+        return 60;
+    };
+    executor::parse_fallback_duration(&s)
+}
+
+/// JNI: `RustBridge.nativeExecutorFallbackWaitMs(durationSec)` — tenggat tunggu file blob.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorFallbackWaitMs(
+    _env: JNIEnv,
+    _class: JClass,
+    duration_sec: jlong,
+) -> jlong {
+    executor::fallback_wait_ms(duration_sec)
+}
+
+/// JNI: `RustBridge.nativeExecutorTtsWatchdogBudgetMs(editorFound)` — anggaran watchdog TTS.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorTtsWatchdogBudgetMs(
+    _env: JNIEnv,
+    _class: JClass,
+    editor_found: jboolean,
+) -> jlong {
+    executor::tts_watchdog_budget_ms(editor_found != 0)
+}
+
+/// JNI: `RustBridge.nativeExecutorLooksLikeText(bytes)` — >= 95% byte printable.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorLooksLikeText(
+    mut env: JNIEnv,
+    _class: JClass,
+    bytes: JByteArray,
+) -> jboolean {
+    let b = get_bytes(&mut env, &bytes);
+    executor::looks_like_text(&b) as jboolean
+}
+
+/// JNI: `RustBridge.nativeExecutorSniffExtension(bytes)` — ekstensi dari magic bytes; null bila tidak dikenal.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorSniffExtension(
+    mut env: JNIEnv,
+    _class: JClass,
+    bytes: JByteArray,
+) -> jstring {
+    let b = get_bytes(&mut env, &bytes);
+    match executor::sniff_extension(&b) {
+        Some(e) => new_jstring(&mut env, e),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorFixExtension(name, bytes)` — perbaiki ekstensi file unduhan.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorFixExtension(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    bytes: JByteArray,
+) -> jstring {
+    let Some(name) = get_string(&mut env, &name) else {
+        return std::ptr::null_mut();
+    };
+    let b = get_bytes(&mut env, &bytes);
+    new_jstring(&mut env, &executor::fix_extension(&name, &b))
+}
+
+/// JNI: `RustBridge.nativeExecutorParseSchedule(schedule)` — "ok|<date>|<time>" / "err|<pesan>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorParseSchedule(
+    mut env: JNIEnv,
+    _class: JClass,
+    schedule: JString,
+) -> jstring {
+    let Some(schedule) = get_string(&mut env, &schedule) else {
+        return std::ptr::null_mut();
+    };
+    match executor::parse_schedule(&schedule) {
+        Ok((date, time)) => new_jstring(&mut env, &format!("ok|{}|{}", date, time)),
+        Err(e) => new_jstring(&mut env, &format!("err|{}", e)),
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorScheduleDateText(datePart, uiLang)` — teks tanggal Studio.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorScheduleDateText(
+    mut env: JNIEnv,
+    _class: JClass,
+    date_part: JString,
+    ui_lang: JString,
+) -> jstring {
+    let (Some(date_part), Some(ui_lang)) = (
+        get_string(&mut env, &date_part),
+        get_string(&mut env, &ui_lang),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &executor::schedule_date_text(&date_part, &ui_lang),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorScheduleDateOk(dateVal, day, month, dateText)` — verifikasi baca-balik tanggal.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorScheduleDateOk(
+    mut env: JNIEnv,
+    _class: JClass,
+    date_val: JString,
+    day: jlong,
+    month: jlong,
+    date_text: JString,
+) -> jboolean {
+    let (Some(date_val), Some(date_text)) = (
+        get_string(&mut env, &date_val),
+        get_string(&mut env, &date_text),
+    ) else {
+        return 0;
+    };
+    executor::schedule_date_ok(&date_val, day, month, &date_text) as jboolean
+}
+
+/// JNI: `RustBridge.nativeExecutorScheduleTime12h(timePart)` — "HH:MM" -> "h:MM AM/PM"; null bila tidak bisa diurai.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorScheduleTime12h(
+    mut env: JNIEnv,
+    _class: JClass,
+    time_part: JString,
+) -> jstring {
+    let Some(time_part) = get_string(&mut env, &time_part) else {
+        return std::ptr::null_mut();
+    };
+    match executor::schedule_time_12h(&time_part) {
+        Some(t) => new_jstring(&mut env, &t),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorExtractStudioChannelId(url)` — channel id dari URL dasbor; null bila tidak ada.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorExtractStudioChannelId(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let Some(url) = get_string(&mut env, &url) else {
+        return std::ptr::null_mut();
+    };
+    match executor::extract_studio_channel_id(&url) {
+        Some(id) => new_jstring(&mut env, &id),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorParsePageSnapshot(raw)` — JSON api-page; null bila field < 11.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorParsePageSnapshot(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    match executor::parse_page_snapshot(&raw) {
+        Some(s) => new_jstring(&mut env, &executor::page_snapshot_json(&s)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorParseStudioDashboard(raw)` — JSON data dasbor; null bila field < 5.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorParseStudioDashboard(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    match executor::parse_studio_dashboard(&raw) {
+        Some(d) => new_jstring(&mut env, &executor::studio_dashboard_json(&d)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorParseStudioVideos(raw)` — JSON {"videos":[...]}.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorParseStudioVideos(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let videos = executor::parse_studio_videos(&raw);
+    new_jstring(&mut env, &executor::studio_videos_json(&videos))
+}
+
+/// JNI: `RustBridge.nativeExecutorFindVideoId(rowsText, title)` — id video (cocok judul persis); null bila tidak ada.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorFindVideoId(
+    mut env: JNIEnv,
+    _class: JClass,
+    rows_text: JString,
+    title: JString,
+) -> jstring {
+    let (Some(rows_text), Some(title)) = (
+        get_string(&mut env, &rows_text),
+        get_string(&mut env, &title),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match executor::find_video_id(&rows_text, &title) {
+        Some(id) => new_jstring(&mut env, &id),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorClassifyPromptFill(raw)` — "<code>\n<detail>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorClassifyPromptFill(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let (code, detail) = executor::classify_prompt_fill(&raw);
+    new_jstring(&mut env, &pack_pair(&code, &detail))
+}
+
+/// JNI: `RustBridge.nativeExecutorClassifyPromptFillVerify(raw)` — "<code>\n<detail>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorClassifyPromptFillVerify(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let (code, detail) = executor::classify_prompt_fill_verify(&raw);
+    new_jstring(&mut env, &pack_pair(&code, &detail))
+}
+
+/// JNI: `RustBridge.nativeExecutorClassifyPromptSend(raw)` — "<code>|<occ>|<turns>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorClassifyPromptSend(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let s = executor::classify_prompt_send(&raw);
+    new_jstring(
+        &mut env,
+        &format!("{}|{}|{}", s.code, s.occ_before, s.turns_before),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorPromptVerifySendDecision(raw, triesLeft)` — ok/retry/fail_*.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorPromptVerifySendDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        executor::prompt_verify_send_decision(&raw, tries_left),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorPromptDiagnoseDecision(raw, triesLeft)` — "<decision>\n<labels>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorPromptDiagnoseDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let (decision, labels) = executor::prompt_diagnose_decision(&raw, tries_left);
+    new_jstring(&mut env, &pack_pair(&decision, &labels))
+}
+
+/// JNI: `RustBridge.nativeExecutorTtsDiagnoseDecision(raw, triesLeft)` — JSON TtsDiagnose.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorTtsDiagnoseDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let d = executor::tts_diagnose_decision(&raw, tries_left);
+    new_jstring(
+        &mut env,
+        &format!(
+            "{{\"decision\":{},\"taCount\":{},\"modelText\":{},\"taLabels\":{},\"urlPath\":{}}}",
+            executor::json_quote(&d.decision),
+            d.ta_count,
+            executor::json_quote(&d.model_text),
+            executor::json_quote(&d.ta_labels),
+            executor::json_quote(&d.url_path),
+        ),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorStudioUploadDiagnoseDecision(raw, triesLeft)` — "<decision>\n<lang>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioUploadDiagnoseDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let (decision, lang) = executor::studio_upload_diagnose_decision(&raw, tries_left);
+    new_jstring(&mut env, &pack_pair(&decision, &lang))
+}
+
+/// JNI: `RustBridge.nativeExecutorWaitTtsDoneDecision(raw, triesLeft)` — ready/retry/fail.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorWaitTtsDoneDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        executor::wait_tts_done_decision(&raw, tries_left),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorStudioNextEnabledDecision(raw, triesLeft)` — click/retry/fail_*.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioNextEnabledDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        executor::studio_next_enabled_decision(&raw, tries_left),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorStudioProcessingDecision(raw, triesLeft)` — "<decision>\n<pct>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioProcessingDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    let (decision, pct) = executor::studio_processing_decision(&raw, tries_left);
+    new_jstring(&mut env, &pack_pair(&decision, &pct))
+}
+
+/// JNI: `RustBridge.nativeExecutorStudioWaitDialogDecision(raw, chooserServed, selectClicked, triesLeft)` — tap_select/wait/fill_title/fail_*.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioWaitDialogDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw: JString,
+    chooser_served: jboolean,
+    select_clicked: jboolean,
+    tries_left: jlong,
+) -> jstring {
+    let Some(raw) = get_string(&mut env, &raw) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        executor::studio_wait_dialog_decision(&raw, chooser_served != 0, select_clicked != 0, tries_left),
+    )
+}
+
+/// JNI: `RustBridge.nativeExecutorBlobDiagUpdate(stateJson, info)` — JSON keadaan diag blob baru.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorBlobDiagUpdate(
+    mut env: JNIEnv,
+    _class: JClass,
+    state_json: JString,
+    info: JString,
+) -> jstring {
+    let (Some(state_json), Some(info)) = (
+        get_string(&mut env, &state_json),
+        get_string(&mut env, &info),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let state = executor::blob_diag_parse(&state_json);
+    let next = executor::blob_diag_update(&state, &info);
+    new_jstring(&mut env, &executor::blob_diag_json(&next))
+}
+
+/// JNI: `RustBridge.nativeExecutorKeyCodeFor(ch)` — KeyEvent per karakter; -1 bila tidak didukung.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorKeyCodeFor(
+    mut env: JNIEnv,
+    _class: JClass,
+    ch: JString,
+) -> jint {
+    let Some(ch) = get_string(&mut env, &ch) else {
+        return -1;
+    };
+    match ch.chars().next() {
+        Some(c) => executor::key_code_for(c),
+        None => -1,
+    }
+}
+
+/// JNI: `RustBridge.nativeExecutorTtsDirectRecordFileName(millis, tzOffsetMin)` — "Generated Audio <MMMM d, yyyy - h:mma>".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorTtsDirectRecordFileName(
+    mut env: JNIEnv,
+    _class: JClass,
+    millis: jlong,
+    tz_offset_min: jlong,
+) -> jstring {
+    new_jstring(
+        &mut env,
+        &executor::tts_direct_record_file_name(millis, tz_offset_min),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

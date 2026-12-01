@@ -562,4 +562,409 @@ object RustBridge {
     /** Slot dari suffix; -1 bila tidak dikenal. */
     @JvmStatic
     external fun nativeGuardSlotForSuffix(suffix: String): Int
+
+    // ---- Fase 4: eksekutor prompt/TTS/Studio (profile-core executor + executor_js) ----
+    // Builder JS mengembalikan String penuh; null dari JNI (argumen bukan
+    // string) jadi NPE di batas -> pemanggil WAJIB catch Throwable ->
+    // legacy*. Parser Option mengembalikan null yang bermakna (field
+    // kurang / tidak ketemu) — pemanggil menangani seperti Kotlin lama.
+    // Format packed: pasangan "<a>\n<b>"; PromptSend "<code>|<occ>|<turns>";
+    // TtsDiagnose JSON; parse_schedule "ok|<date>|<time>" / "err|<pesan>";
+    // record_gate "<verdict>|<detail>"; blob_diag_update JSON in/out.
+
+    /** JS snapshot halaman (11 field dipisah §). */
+    @JvmStatic
+    external fun nativeExecutorPageSnapshotJs(): String
+
+    /** JS buka project (klik sidebar + nama project). */
+    @JvmStatic
+    external fun nativeExecutorPromptProject(project: String): String
+
+    /** JS klik nama project di sidebar. */
+    @JvmStatic
+    external fun nativeExecutorPromptPickProject(project: String): String
+
+    /** JS baca URL project saat ini. */
+    @JvmStatic
+    external fun nativeExecutorPromptProjectUrl(): String
+
+    /** JS diagnose composer (ProseMirror + tombol form). */
+    @JvmStatic
+    external fun nativeExecutorPromptDiagnose(): String
+
+    /** JS item menu attach ("Add files, connectors, and more"). */
+    @JvmStatic
+    external fun nativeExecutorPromptAttachMenuItem(): String
+
+    /** JS tombol attach (ikon klip). */
+    @JvmStatic
+    external fun nativeExecutorPromptAttachButton(): String
+
+    /** JS cek chip lampiran (namesJson = JSON array nama file). */
+    @JvmStatic
+    external fun nativeExecutorPromptCheckAttached(namesJson: String): String
+
+    /** JS isi kolom chat. */
+    @JvmStatic
+    external fun nativeExecutorPromptFill(text: String): String
+
+    /** JS verifikasi isi kolom chat (harus == teks + Send aktif). */
+    @JvmStatic
+    external fun nativeExecutorPromptFillVerify(text: String): String
+
+    /** JS klik Send + sidik jari OPT-2 (occ|turns baseline). */
+    @JvmStatic
+    external fun nativeExecutorPromptSend(text: String): String
+
+    /** JS verifikasi kirim (kolom kosong + sidik jari bertambah). */
+    @JvmStatic
+    external fun nativeExecutorPromptVerifySend(text: String, occBefore: Long, turnsBefore: Long): String
+
+    /** JS diagnose halaman TTS (10 field dipisah |). */
+    @JvmStatic
+    external fun nativeExecutorTtsDiagnose(): String
+
+    /** JS alur pilih model (Run settings -> Starred). */
+    @JvmStatic
+    external fun nativeExecutorTtsModelFlow(): String
+
+    /** JS klik kartu model. */
+    @JvmStatic
+    external fun nativeExecutorTtsPickModelCard(model: String): String
+
+    /** JS klik entri model di menu. */
+    @JvmStatic
+    external fun nativeExecutorTtsPickModelEntry(model: String): String
+
+    /** JS klik "Create new dialog". */
+    @JvmStatic
+    external fun nativeExecutorTtsCreateDialog(): String
+
+    /** JS dump inventaris halaman TTS (detail gagal). */
+    @JvmStatic
+    external fun nativeExecutorTtsDumpInventory(): String
+
+    /** JS dump isi menu. */
+    @JvmStatic
+    external fun nativeExecutorTtsDumpMenu(): String
+
+    /** JS klik tombol Style. */
+    @JvmStatic
+    external fun nativeExecutorTtsClickStyle(probe: String): String
+
+    /** JS baca label tombol Style (verifikasi #2). */
+    @JvmStatic
+    external fun nativeExecutorTtsStyleButtonLabel(probe: String): String
+
+    /** JS dump label tombol (maks 15). */
+    @JvmStatic
+    external fun nativeExecutorTtsDumpButtons(): String
+
+    /** JS baca nilai kolom Style. */
+    @JvmStatic
+    external fun nativeExecutorTtsStyleValue(): String
+
+    /** JS cari kolom Style. */
+    @JvmStatic
+    external fun nativeExecutorTtsStyleFieldFind(): String
+
+    /** JS isi kolom TTS (role "voice"/"script"). */
+    @JvmStatic
+    external fun nativeExecutorTtsFill(role: String, text: String): String
+
+    /** JS klik kotak Style (fokus). */
+    @JvmStatic
+    external fun nativeExecutorTtsClickStyleField(): String
+
+    /** JS rect kotak Style (tap beneran). */
+    @JvmStatic
+    external fun nativeExecutorTtsStyleFieldRect(): String
+
+    /** JS state kotak Style (ada/fokus). */
+    @JvmStatic
+    external fun nativeExecutorTtsStyleFieldState(): String
+
+    /** JS dump anatomi kolom Style (probe). */
+    @JvmStatic
+    external fun nativeExecutorTtsDumpStyle(): String
+
+    /** JS tutup sheet Speaker. */
+    @JvmStatic
+    external fun nativeExecutorTtsCloseSpeakerSheet(): String
+
+    /** JS rect tombol Download ('x|y|count|dump'). */
+    @JvmStatic
+    external fun nativeExecutorTtsDownloadButtonRect(): String
+
+    /** JS baca speaker aktif. */
+    @JvmStatic
+    external fun nativeExecutorTtsSpeaker(): String
+
+    /** JS pilih speaker. */
+    @JvmStatic
+    external fun nativeExecutorTtsPickSpeaker(name: String): String
+
+    /** JS klik Run. */
+    @JvmStatic
+    external fun nativeExecutorTtsRun(): String
+
+    /** JS cek VO selesai ('dl|ready'). */
+    @JvmStatic
+    external fun nativeExecutorTtsDone(): String
+
+    /** JS rekam langsung /tts-record (gate durasi 0,5 dtk di dalam). */
+    @JvmStatic
+    external fun nativeExecutorDirectRecord(fileName: String): String
+
+    /** JS klik tombol Studio (mode "click"/"rect", labelsJson JSON array). */
+    @JvmStatic
+    external fun nativeExecutorStudioButton(mode: String, labelsJson: String, dialogScope: Boolean): String
+
+    /** JS klik radio Studio. */
+    @JvmStatic
+    external fun nativeExecutorStudioRadio(labelsJson: String, dialogScope: Boolean): String
+
+    /** JS isi kolom Studio (role title/description/date/time). */
+    @JvmStatic
+    external fun nativeExecutorStudioFill(role: String, text: String): String
+
+    /** JS dump kontrol Studio (detail gagal). */
+    @JvmStatic
+    external fun nativeExecutorStudioDump(): String
+
+    /** JS urai dasbor Studio (5 field dipisah §). */
+    @JvmStatic
+    external fun nativeExecutorStudioDashboard(): String
+
+    /** JS cek dasbor Studio siap. */
+    @JvmStatic
+    external fun nativeExecutorStudioDashboardReady(): String
+
+    /** JS probe interstitial Studio ("CONTINUE TO STUDIO"). */
+    @JvmStatic
+    external fun nativeExecutorStudioInterstitial(): String
+
+    /** JS cek dasbor muncul sesudah dismiss interstitial. */
+    @JvmStatic
+    external fun nativeExecutorStudioDashboardAppeared(): String
+
+    /** JS probe tombol Create (ditemukan/terlihat/rect/menu). */
+    @JvmStatic
+    external fun nativeExecutorStudioCreateProbe(labelsJson: String): String
+
+    /** JS daftar Content Studio (10 video pertama). */
+    @JvmStatic
+    external fun nativeExecutorStudioVideos(): String
+
+    /** JS diagnose upload Studio ('create|signedin|lang'). */
+    @JvmStatic
+    external fun nativeExecutorStudioUploadDiagnose(): String
+
+    /** JS cek menu Create kebuka ("Upload videos"). */
+    @JvmStatic
+    external fun nativeExecutorStudioCreateMenuOpen(): String
+
+    /** JS cek menu upload hilang. */
+    @JvmStatic
+    external fun nativeExecutorStudioUploadMenuGone(): String
+
+    /** JS href menu Content. */
+    @JvmStatic
+    external fun nativeExecutorStudioGoContentHref(): String
+
+    /** JS verifikasi halaman Content. */
+    @JvmStatic
+    external fun nativeExecutorStudioGoContentVerify(): String
+
+    /** JS rect tombol Select files (tap beneran). */
+    @JvmStatic
+    external fun nativeExecutorStudioSelectFiles(labelsJson: String): String
+
+    /** JS tunggu dialog upload ('dialogOpen|fileSeen|hasInput|hasDlg'). */
+    @JvmStatic
+    external fun nativeExecutorStudioWaitDialog(fileName: String): String
+
+    /** JS diag dialog upload (detail gagal). */
+    @JvmStatic
+    external fun nativeExecutorStudioWaitDialogDiag(): String
+
+    /** JS progres pemrosesan video ('done|pct'). */
+    @JvmStatic
+    external fun nativeExecutorStudioProcessing(): String
+
+    /** JS verifikasi langkah Next (elements/checks/visibility). */
+    @JvmStatic
+    external fun nativeExecutorStudioNextVerify(step: String): String
+
+    /** JS cek tombol Next aktif. */
+    @JvmStatic
+    external fun nativeExecutorStudioNextEnabled(): String
+
+    /** JS verifikasi klik Publish. */
+    @JvmStatic
+    external fun nativeExecutorStudioClickPublishVerify(): String
+
+    /** JS verifikasi upload di daftar Content. */
+    @JvmStatic
+    external fun nativeExecutorStudioVerifyUploadCheck(): String
+
+    /** JS diag bukti gagal Studio. */
+    @JvmStatic
+    external fun nativeExecutorStudioEvidenceDiag(): String
+
+    /** JS inti penangkap blob (cache + relay + fetch fallback). */
+    @JvmStatic
+    external fun nativeExecutorBlobCore(): String
+
+    /** JS perangkap iframe (CORE dikutip JSON di dalam). */
+    @JvmStatic
+    external fun nativeExecutorBlobTrap(core: String): String
+
+    /** Core + trap (skrip injeksi blob). */
+    @JvmStatic
+    external fun nativeExecutorBlobInjectScript(): String
+
+    /** JS unduh blob + fallback rekam ulang audio. */
+    @JvmStatic
+    external fun nativeExecutorDownloadBlob(url: String): String
+
+    /** JS unduh http(s) via WebView + jembatan SenzHttp (template statis). */
+    @JvmStatic
+    external fun nativeExecutorDownloadHttp(): String
+
+    /** Kutip JSON ala org.json.JSONObject.quote. */
+    @JvmStatic
+    external fun nativeExecutorJsonQuote(s: String): String
+
+    /** JSON array string -> `["a","b"]`; null bila JSON tidak bisa di-parse. */
+    @JvmStatic
+    external fun nativeExecutorJsonStringArray(itemsJson: String): String?
+
+    /** Lapis kedua gate rekam v0.1.86 §7 — "<verdict>|<detail>". */
+    @JvmStatic
+    external fun nativeExecutorRecordGate(capturedSec: Double, durationSec: Double, chunks: Long, bytes: Long, verdict: String): String
+
+    /** Gate `ok` onstop directRecordJs (durasi >= 0,5 dtk). */
+    @JvmStatic
+    external fun nativeExecutorRecordGateOk(capturedSec: Double, durationSec: Double, bytes: Long, ended: Boolean, wallSec: Double): Boolean
+
+    /** Pesan gagal onBlobRecordFail dari kode alasan JS. */
+    @JvmStatic
+    external fun nativeExecutorRecordFailMessage(reason: String): String
+
+    /** Durasi detik dari JS (rusak -> 60). */
+    @JvmStatic
+    external fun nativeExecutorParseFallbackDuration(s: String): Long
+
+    /** Tenggat tunggu file blob: min(300000, (durasi+30)*1000) ms. */
+    @JvmStatic
+    external fun nativeExecutorFallbackWaitMs(durationSec: Long): Long
+
+    /** Anggaran watchdog TTS: 10 mnt (editor ketemu) / 3 mnt. */
+    @JvmStatic
+    external fun nativeExecutorTtsWatchdogBudgetMs(editorFound: Boolean): Long
+
+    /** >= 95% byte pertama printable. */
+    @JvmStatic
+    external fun nativeExecutorLooksLikeText(bytes: ByteArray): Boolean
+
+    /** Ekstensi dari magic bytes; null bila tidak dikenal. */
+    @JvmStatic
+    external fun nativeExecutorSniffExtension(bytes: ByteArray): String?
+
+    /** Perbaiki ekstensi file unduhan dari isi byte. */
+    @JvmStatic
+    external fun nativeExecutorFixExtension(name: String, bytes: ByteArray): String
+
+    /** Urai jadwal "YYYY-MM-DD HH:MM" — "ok|<date>|<time>" / "err|<pesan>". */
+    @JvmStatic
+    external fun nativeExecutorParseSchedule(schedule: String): String
+
+    /** Teks tanggal Studio (ID DD/MM/YYYY, selain itu MM/DD/YYYY). */
+    @JvmStatic
+    external fun nativeExecutorScheduleDateText(datePart: String, uiLang: String): String
+
+    /** Verifikasi baca-balik tanggal tayang. */
+    @JvmStatic
+    external fun nativeExecutorScheduleDateOk(dateVal: String, day: Long, month: Long, dateText: String): Boolean
+
+    /** Jam 24-jam -> 12-jam; null bila tidak bisa diurai. */
+    @JvmStatic
+    external fun nativeExecutorScheduleTime12h(timePart: String): String?
+
+    /** Channel id dari URL dasbor Studio; null bila tidak ada. */
+    @JvmStatic
+    external fun nativeExecutorExtractStudioChannelId(url: String): String?
+
+    /** JSON api-page dari hasil snapshot; null bila field < 11. */
+    @JvmStatic
+    external fun nativeExecutorParsePageSnapshot(raw: String): String?
+
+    /** JSON data dasbor dari hasil JS; null bila field < 5. */
+    @JvmStatic
+    external fun nativeExecutorParseStudioDashboard(raw: String): String?
+
+    /** JSON {"videos":[...]} dari hasil JS daftar Content. */
+    @JvmStatic
+    external fun nativeExecutorParseStudioVideos(raw: String): String
+
+    /** Id video dari baris verifikasi (cocok judul persis); null bila tidak ada. */
+    @JvmStatic
+    external fun nativeExecutorFindVideoId(rowsText: String, title: String): String?
+
+    /** Klasifikasi hasil runPromptFill — "<code>\n<detail>". */
+    @JvmStatic
+    external fun nativeExecutorClassifyPromptFill(raw: String): String
+
+    /** Klasifikasi hasil runPromptFillVerify — "<code>\n<detail>". */
+    @JvmStatic
+    external fun nativeExecutorClassifyPromptFillVerify(raw: String): String
+
+    /** Klasifikasi hasil runPromptSend — "<code>|<occ>|<turns>". */
+    @JvmStatic
+    external fun nativeExecutorClassifyPromptSend(raw: String): String
+
+    /** Keputusan runPromptVerifySend — ok/retry/fail_incomposer/fail_unverified. */
+    @JvmStatic
+    external fun nativeExecutorPromptVerifySendDecision(raw: String, triesLeft: Long): String
+
+    /** Keputusan runPromptDiagnose — "<decision>\n<labels>". */
+    @JvmStatic
+    external fun nativeExecutorPromptDiagnoseDecision(raw: String, triesLeft: Long): String
+
+    /** Keputusan runTtsDiagnose — JSON {"decision","taCount","modelText","taLabels","urlPath"}. */
+    @JvmStatic
+    external fun nativeExecutorTtsDiagnoseDecision(raw: String, triesLeft: Long): String
+
+    /** Keputusan runStudioUploadDiagnose — "<decision>\n<lang>". */
+    @JvmStatic
+    external fun nativeExecutorStudioUploadDiagnoseDecision(raw: String, triesLeft: Long): String
+
+    /** Keputusan waitTtsDone — ready/retry/fail. */
+    @JvmStatic
+    external fun nativeExecutorWaitTtsDoneDecision(raw: String, triesLeft: Long): String
+
+    /** Keputusan waitStudioNextEnabled — click/retry/fail_disabled/fail_notfound. */
+    @JvmStatic
+    external fun nativeExecutorStudioNextEnabledDecision(raw: String, triesLeft: Long): String
+
+    /** Keputusan waitStudioProcessing — "<decision>\n<pct>". */
+    @JvmStatic
+    external fun nativeExecutorStudioProcessingDecision(raw: String, triesLeft: Long): String
+
+    /** Keputusan runStudioWaitDialog — tap_select/wait/fill_title/fail_no_chooser/fail_no_dialog. */
+    @JvmStatic
+    external fun nativeExecutorStudioWaitDialogDecision(raw: String, chooserServed: Boolean, selectClicked: Boolean, triesLeft: Long): String
+
+    /** Perbarui keadaan diag blob — JSON in, JSON out. */
+    @JvmStatic
+    external fun nativeExecutorBlobDiagUpdate(stateJson: String, info: String): String
+
+    /** KeyEvent per karakter; -1 bila tidak didukung. */
+    @JvmStatic
+    external fun nativeExecutorKeyCodeFor(ch: String): Int
+
+    /** "Generated Audio <MMMM d, yyyy - h:mma>" locale US. */
+    @JvmStatic
+    external fun nativeExecutorTtsDirectRecordFileName(millis: Long, tzOffsetMin: Long): String
 }

@@ -30,9 +30,18 @@
 //! - [`guard`]: keputusan guard anti-kill + watchdog
 //!   (`WatchdogGuardService.kt`, `KeepAliveService.kt`,
 //!   `ApiService.isAppVisible`).
+//!
+//! Modul fase 4 (cermin persis kode Kotlin Android):
+//! - [`executor`]: logika murni eksekutor prompt/TTS/Studio + jembatan
+//!   blob (`BrowserActivity.kt` — gate rekam, sniff ekstensi, jadwal
+//!   Studio, parser snapshot/dasbor/video, klasifikasi hasil JS).
+//! - [`executor_js`]: konstruksi template JS eksekutor (string verbatim
+//!   dari `BrowserActivity.kt`, parameter disubstitusi lewat token).
 
 pub mod api_http;
 pub mod api_routes;
+pub mod executor;
+pub mod executor_js;
 pub mod file_store;
 pub mod guard;
 pub mod jsonx;
