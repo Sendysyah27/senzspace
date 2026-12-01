@@ -304,44 +304,6 @@ object FileStore {
      *  untuk tile grid — tidak ada sesi/secret di sini, cuma gambar. */
     fun liveDir(ctx: Context): File = File(rootDir(ctx), LIVE)
 
-
-        File(liveDir(ctx), "$suffix.jpg")
-
-    
-        File(liveDir(ctx), "$suffix-status.txt")
-
-    
-        File(liveDir(ctx), "$suffix-snapstuck.txt")
-
-    
-
-    
-
-
-    
-
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-
-    
-
-    
-
     // ---------- Custom path ekspor (v0.1.31) ----------
     // Folder ekspor bisa dipilih pengguna (SAF): URI pohon dokumen
     // disimpan persisten di SharedPreferences "senzspace_ui".

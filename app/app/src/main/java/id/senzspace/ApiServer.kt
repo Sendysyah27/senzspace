@@ -551,11 +551,6 @@ class ApiServer(private val ctx: Context) {
 
     // ---- v0.1.85 (audit F-API-02) — status target shed ----
 
-    
-
-
-        JSONObject().put("error", msg).toString().toByteArray(Charsets.UTF_8)
-
     private fun send(client: Socket, code: Int, contentType: String, body: ByteArray) {
         // v0.1.85 (audit CODE-05): satu baris log audit per
         // balasan — method/path dari thread yang sama (tidak ada =
@@ -1195,7 +1190,7 @@ class ApiServer(private val ctx: Context) {
             }
             "prompt_status" -> {
                 val slot = query["slot"]?.toIntOrNull() ?: -1
-                serveStatusFile(client, slot, "api-prompt-{suffix}.json") { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } }
+                serveStatusFile(client, slot, "api-prompt-{suffix}.json", { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } })
             }
             "tts" -> {
                 val f = validatedFields(client, rustOrNull { RustBridge.nativeApiValidateTts(body, registryJson()) }) ?: return
@@ -1225,7 +1220,7 @@ class ApiServer(private val ctx: Context) {
             }
             "tts_status" -> {
                 val slot = query["slot"]?.toIntOrNull() ?: 7
-                serveStatusFile(client, slot, "api-tts-{suffix}.json") { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } }
+                serveStatusFile(client, slot, "api-tts-{suffix}.json", { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } })
             }
             "tts_record" -> {
                 val f = validatedFields(client, rustOrNull { RustBridge.nativeApiValidateTtsRecord(body, registryJson(), System.currentTimeMillis()) }) ?: return
@@ -1248,7 +1243,7 @@ class ApiServer(private val ctx: Context) {
             }
             "tts_record_status" -> {
                 val slot = query["slot"]?.toIntOrNull() ?: 7
-                serveStatusFile(client, slot, "api-ttsrecord-{suffix}.json") { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } }
+                serveStatusFile(client, slot, "api-ttsrecord-{suffix}.json", { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } })
             }
             "studio" -> {
                 val f = validatedFields(client, rustOrNull { RustBridge.nativeApiValidateStudio(body, registryJson(), rootPath()) }) ?: return
@@ -1282,7 +1277,7 @@ class ApiServer(private val ctx: Context) {
             }
             "studio_status" -> {
                 val slot = query["slot"]?.toIntOrNull() ?: -1
-                serveStatusFile(client, slot, "api-studio-{suffix}.json") { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } }
+                serveStatusFile(client, slot, "api-studio-{suffix}.json", { rustOrNull { RustBridge.nativeApiStatusFileRead(it) } })
             }
             "page" -> {
                 // v0.1.52: baca keadaan halaman Space (ditulis
