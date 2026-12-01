@@ -2387,11 +2387,7 @@ fn pack_pair(a: &str, b: &str) -> String {
 macro_rules! jni_str1 {
     ($name:ident, $arg:ident, $call:expr) => {
         #[no_mangle]
-        pub extern "system" fn $name(
-            mut env: JNIEnv,
-            _class: JClass,
-            $arg: JString,
-        ) -> jstring {
+        pub extern "system" fn $name(mut env: JNIEnv, _class: JClass, $arg: JString) -> jstring {
             let Some($arg) = get_string(&mut env, &$arg) else {
                 return std::ptr::null_mut();
             };
@@ -2583,10 +2579,8 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorTtsFill(
     role: JString,
     text: JString,
 ) -> jstring {
-    let (Some(role), Some(text)) = (
-        get_string(&mut env, &role),
-        get_string(&mut env, &text),
-    ) else {
+    let (Some(role), Some(text)) = (get_string(&mut env, &role), get_string(&mut env, &text))
+    else {
         return std::ptr::null_mut();
     };
     new_jstring(&mut env, &executor_js::tts_fill_js(&role, &text))
@@ -2706,10 +2700,8 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioFill(
     role: JString,
     text: JString,
 ) -> jstring {
-    let (Some(role), Some(text)) = (
-        get_string(&mut env, &role),
-        get_string(&mut env, &text),
-    ) else {
+    let (Some(role), Some(text)) = (get_string(&mut env, &role), get_string(&mut env, &text))
+    else {
         return std::ptr::null_mut();
     };
     new_jstring(&mut env, &executor_js::studio_fill_js(&role, &text))
@@ -2920,10 +2912,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorRecordGate(
         return std::ptr::null_mut();
     };
     let g = executor::record_gate(captured_sec, duration_sec, chunks, bytes, &verdict);
-    new_jstring(
-        &mut env,
-        &format!("{}|{}", g.effective_verdict, g.detail),
-    )
+    new_jstring(&mut env, &format!("{}|{}", g.effective_verdict, g.detail))
 }
 
 /// JNI: `RustBridge.nativeExecutorRecordGateOk(captured, duration, bytes, ended, wall)` —
@@ -2938,8 +2927,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorRecordGateOk(
     ended: jboolean,
     wall_sec: jdouble,
 ) -> jboolean {
-    executor::record_gate_ok(captured_sec, duration_sec, bytes, ended != 0, wall_sec)
-        as jboolean
+    executor::record_gate_ok(captured_sec, duration_sec, bytes, ended != 0, wall_sec) as jboolean
 }
 
 // JNI: `RustBridge.nativeExecutorRecordFailMessage(reason)` — pesan gagal rekam.
@@ -3303,10 +3291,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorWaitTtsDoneDec
     let Some(raw) = get_string(&mut env, &raw) else {
         return std::ptr::null_mut();
     };
-    new_jstring(
-        &mut env,
-        executor::wait_tts_done_decision(&raw, tries_left),
-    )
+    new_jstring(&mut env, executor::wait_tts_done_decision(&raw, tries_left))
 }
 
 /// JNI: `RustBridge.nativeExecutorStudioNextEnabledDecision(raw, triesLeft)` — click/retry/fail_*.
@@ -3356,7 +3341,12 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorStudioWaitDial
     };
     new_jstring(
         &mut env,
-        executor::studio_wait_dialog_decision(&raw, chooser_served != 0, select_clicked != 0, tries_left),
+        executor::studio_wait_dialog_decision(
+            &raw,
+            chooser_served != 0,
+            select_clicked != 0,
+            tries_left,
+        ),
     )
 }
 
@@ -3407,6 +3397,964 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeExecutorTtsDirectRecor
         &mut env,
         &executor::tts_direct_record_file_name(millis, tz_offset_min),
     )
+}
+
+// ---- Fase 6: logika/state UI (profile-core ui_nav/ui_lock/ui_files/ui_settings/ui_launcher) ----
+
+use profile_core::{ui_files, ui_launcher, ui_lock, ui_nav, ui_settings};
+
+/// String nullable dari JNI: null Java -> None; gagal baca -> None.
+fn opt_jstring(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    if s.as_raw().is_null() {
+        return None;
+    }
+    get_string(env, s)
+}
+
+/// String wajib dari JNI: null Java / gagal baca -> None (pemanggil
+/// mengembalikan null ke Kotlin -> fallback `legacy*`).
+fn req_jstring(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    if s.as_raw().is_null() {
+        return None;
+    }
+    get_string(env, s)
+}
+
+/// Limit Space dari JNI: null ATAU "" -> None (Kotlin tidak pernah
+/// mengirim "" — pemetaan defensif).
+fn opt_limit(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    opt_jstring(env, s).filter(|v| !v.is_empty())
+}
+
+fn jbool(b: bool) -> jboolean {
+    if b {
+        1
+    } else {
+        0
+    }
+}
+
+// ---- ui_nav: Beranda + BrowserActivity ----
+
+/// JNI: `RustBridge.nativeUiNavStatusText(limit, frozen, loggedIn)` — "teks\nkode".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavStatusText(
+    mut env: JNIEnv,
+    _class: JClass,
+    limit: JString,
+    frozen: jboolean,
+    logged_in: jboolean,
+) -> jstring {
+    let limit_opt = opt_limit(&mut env, &limit);
+    let out = ui_nav::space_status_text_owned(limit_opt.as_deref(), frozen != 0, logged_in != 0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeUiNavAgeText(ageSec)` — "baru saja" / "N dtk lalu" / "N mnt lalu".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavAgeText(
+    mut env: JNIEnv,
+    _class: JClass,
+    age_sec: jlong,
+) -> jstring {
+    new_jstring(&mut env, &ui_nav::age_text(age_sec))
+}
+
+/// JNI: `RustBridge.nativeUiNavTileDecision(...)` — keputusan satu tile live.
+/// `live` kosong bila `hasLive` false (tiga ms diabaikan).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavTileDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    limit: JString,
+    frozen: jboolean,
+    logged_in: jboolean,
+    has_live: jboolean,
+    live_alive_ms: jlong,
+    live_dom_ms: jlong,
+    live_pixels_ms: jlong,
+    now_ms: jlong,
+    thumb_mod_ms: jlong,
+    site: JString,
+    file_count: jlong,
+) -> jstring {
+    let limit_opt = opt_limit(&mut env, &limit);
+    let site = match req_jstring(&mut env, &site) {
+        Some(s) => s,
+        None => return std::ptr::null_mut(),
+    };
+    let live = if has_live != 0 {
+        Some((live_alive_ms, live_dom_ms, live_pixels_ms))
+    } else {
+        None
+    };
+    let out = ui_nav::tile_decision(
+        limit_opt.as_deref(),
+        frozen != 0,
+        logged_in != 0,
+        live,
+        now_ms,
+        thumb_mod_ms,
+        &site,
+        file_count,
+    );
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeUiNavDashboardSubtitle(total, live, loggedIn)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavDashboardSubtitle(
+    mut env: JNIEnv,
+    _class: JClass,
+    total: jlong,
+    live: jlong,
+    logged_in: jlong,
+) -> jstring {
+    new_jstring(
+        &mut env,
+        &ui_nav::dashboard_subtitle(total, live, logged_in),
+    )
+}
+
+/// JNI: `RustBridge.nativeUiNavJsonEscape(s)` — escape minimal MainActivity.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavJsonEscape(
+    mut env: JNIEnv,
+    _class: JClass,
+    s: JString,
+) -> jstring {
+    let s = match req_jstring(&mut env, &s) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_nav::json_escape_minimal(&s))
+}
+
+/// JNI: `RustBridge.nativeUiNavCoerceInterval(rawMs)` — clamp 1000..10000.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavCoerceInterval(
+    _env: JNIEnv,
+    _class: JClass,
+    raw_ms: jlong,
+) -> jlong {
+    ui_nav::coerce_live_interval(raw_ms)
+}
+
+/// JNI: `RustBridge.nativeUiNavLiveStatusMayWrite(nowMs, lastWriteMs)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavLiveStatusMayWrite(
+    _env: JNIEnv,
+    _class: JClass,
+    now_ms: jlong,
+    last_write_ms: jlong,
+) -> jboolean {
+    jbool(ui_nav::live_status_may_write(now_ms, last_write_ms))
+}
+
+/// JNI: `RustBridge.nativeUiNavStatusJsonMayWrite(nowMs, lastWriteMs, lastJson, newJson)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavStatusJsonMayWrite(
+    mut env: JNIEnv,
+    _class: JClass,
+    now_ms: jlong,
+    last_write_ms: jlong,
+    last_json: JString,
+    new_json: JString,
+) -> jboolean {
+    let last = opt_jstring(&mut env, &last_json);
+    let new = match req_jstring(&mut env, &new_json) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_nav::status_json_may_write(
+        now_ms,
+        last_write_ms,
+        last.as_deref(),
+        &new,
+    ))
+}
+
+/// JNI: `RustBridge.nativeUiNavBuildStatusJson(spacesPacked, nowMs)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavBuildStatusJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    spaces_packed: JString,
+    now_ms: jlong,
+) -> jstring {
+    let packed = match req_jstring(&mut env, &spaces_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_nav::build_status_json(&packed, now_ms))
+}
+
+/// JNI: `RustBridge.nativeUiNavThumbGate(...)` — gerbang tangkap thumbnail.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavThumbGate(
+    _env: JNIEnv,
+    _class: JClass,
+    frozen: jboolean,
+    generating: jboolean,
+    now_ms: jlong,
+    last_dom_ms: jlong,
+    last_capture_ms: jlong,
+    width: jlong,
+    height: jlong,
+    content_height: jlong,
+) -> jboolean {
+    jbool(ui_nav::thumb_capture_gate(
+        frozen != 0,
+        generating != 0,
+        now_ms,
+        last_dom_ms,
+        last_capture_ms,
+        width,
+        height,
+        content_height,
+    ))
+}
+
+/// JNI: `RustBridge.nativeUiNavClearGuard(expected, actual)` — pengaman clear.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavClearGuard(
+    mut env: JNIEnv,
+    _class: JClass,
+    expected: JString,
+    actual: JString,
+) -> jboolean {
+    let expected_opt = opt_jstring(&mut env, &expected);
+    let actual = match req_jstring(&mut env, &actual) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_nav::clear_suffix_guard(
+        expected_opt.as_deref(),
+        &actual,
+    ))
+}
+
+/// JNI: `RustBridge.nativeUiNavSwitchPool(spacesPacked, selfSlot)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavSwitchPool(
+    mut env: JNIEnv,
+    _class: JClass,
+    spaces_packed: JString,
+    self_slot: jlong,
+) -> jstring {
+    let packed = match req_jstring(&mut env, &spaces_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_nav::switch_pool(&packed, self_slot))
+}
+
+/// JNI: `RustBridge.nativeUiNavDownloadBlobGate(fileName, count)` — "ok"|"invalid_name"|"too_many".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavDownloadBlobGate(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_name: JString,
+    count: jlong,
+) -> jstring {
+    let name = match req_jstring(&mut env, &file_name) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, ui_nav::download_blob_gate(&name, count))
+}
+
+/// JNI: `RustBridge.nativeUiNavDownloadBlobSizeOk(bytesLen)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavDownloadBlobSizeOk(
+    _env: JNIEnv,
+    _class: JClass,
+    bytes_len: jlong,
+) -> jboolean {
+    jbool(ui_nav::download_blob_size_ok(bytes_len))
+}
+
+/// JNI: `RustBridge.nativeUiNavDownloadMetaGate(cdName)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavDownloadMetaGate(
+    mut env: JNIEnv,
+    _class: JClass,
+    cd_name: JString,
+) -> jboolean {
+    let name = match req_jstring(&mut env, &cd_name) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_nav::download_meta_gate(&name))
+}
+
+/// JNI: `RustBridge.nativeUiNavNameValid(name)` — nama tidak kosong sesudah trim.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiNavNameValid(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+) -> jboolean {
+    let name = match req_jstring(&mut env, &name) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_nav::name_valid(&name))
+}
+
+// ---- ui_lock: layar kunci PIN ----
+
+/// JNI: `RustBridge.nativeUiLockStepText(mode, step)` — "judul\nsubjudul".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLockStepText(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+    step: jint,
+) -> jstring {
+    let mode = match req_jstring(&mut env, &mode) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_lock::step_text(&mode, step))
+}
+
+/// JNI: `RustBridge.nativeUiLockDotsText(len)` — "●  ●  ○  ○".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLockDotsText(
+    mut env: JNIEnv,
+    _class: JClass,
+    len: jint,
+) -> jstring {
+    new_jstring(&mut env, &ui_lock::dots_text(len.max(0) as usize))
+}
+
+/// JNI: `RustBridge.nativeUiLockKeypadStep(entered, key)` — "entered_baru|complete(0|1)".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLockKeypadStep(
+    mut env: JNIEnv,
+    _class: JClass,
+    entered: JString,
+    key: JString,
+) -> jstring {
+    let entered = match req_jstring(&mut env, &entered) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let key = match req_jstring(&mut env, &key) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let (next, done) = ui_lock::keypad_step(&entered, &key);
+    new_jstring(&mut env, &format!("{}|{}", next, if done { 1 } else { 0 }))
+}
+
+/// JNI: `RustBridge.nativeUiLockPinComplete(...)` — "aksi|step|error|toast".
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLockPinComplete(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+    step: jint,
+    entered: JString,
+    first_pin: JString,
+    verify_ok: jboolean,
+    fail_n: jint,
+    fail_lockout: jboolean,
+) -> jstring {
+    let mode = match req_jstring(&mut env, &mode) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let entered = match req_jstring(&mut env, &entered) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let first_pin = match req_jstring(&mut env, &first_pin) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let out = ui_lock::pin_complete(
+        &mode,
+        step,
+        &entered,
+        &first_pin,
+        verify_ok != 0,
+        fail_n,
+        fail_lockout != 0,
+    );
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeUiLockTickText(remainingMs)` — "Jeda N detik — coba lagi nanti".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLockTickText(
+    mut env: JNIEnv,
+    _class: JClass,
+    remaining_ms: jlong,
+) -> jstring {
+    new_jstring(&mut env, &ui_lock::lockout_tick_text(remaining_ms))
+}
+
+/// JNI: `RustBridge.nativeUiLockBiometricVisible(mode, available)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLockBiometricVisible(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+    available: jboolean,
+) -> jboolean {
+    let mode = match req_jstring(&mut env, &mode) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_lock::biometric_visible(&mode, available != 0))
+}
+
+/// JNI: `RustBridge.nativeUiLockBiometricAuto(mode, available, lockedOut)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLockBiometricAuto(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+    available: jboolean,
+    locked_out: jboolean,
+) -> jboolean {
+    let mode = match req_jstring(&mut env, &mode) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_lock::biometric_auto(
+        &mode,
+        available != 0,
+        locked_out != 0,
+    ))
+}
+
+// ---- ui_files: File Manager + File Viewer + tambah Space ----
+
+/// JNI: `RustBridge.nativeUiFilesSortLabel(mode)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesSortLabel(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+) -> jstring {
+    let mode = match req_jstring(&mut env, &mode) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, ui_files::sort_label(&mode))
+}
+
+/// JNI: `RustBridge.nativeUiFilesSortMenu()` — "kunci|label" per baris.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesSortMenu(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    new_jstring(&mut env, ui_files::sort_menu())
+}
+
+/// JNI: `RustBridge.nativeUiFilesEntryMenu(isFolder, ext)` — label per baris.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesEntryMenu(
+    mut env: JNIEnv,
+    _class: JClass,
+    is_folder: jboolean,
+    ext: JString,
+) -> jstring {
+    let ext = match req_jstring(&mut env, &ext) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_files::entry_menu(is_folder != 0, &ext))
+}
+
+/// JNI: `RustBridge.nativeUiFilesVisibleOrder(entriesPacked, showHidden, query, sortMode)` — indeks dipisah koma.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesVisibleOrder(
+    mut env: JNIEnv,
+    _class: JClass,
+    entries_packed: JString,
+    show_hidden: jboolean,
+    query: JString,
+    sort_mode: JString,
+) -> jstring {
+    let packed = match req_jstring(&mut env, &entries_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let query = match req_jstring(&mut env, &query) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let sort_mode = match req_jstring(&mut env, &sort_mode) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(
+        &mut env,
+        &ui_files::visible_order(&packed, show_hidden != 0, &query, &sort_mode),
+    )
+}
+
+/// JNI: `RustBridge.nativeUiFilesBreadcrumb(namesPacked)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesBreadcrumb(
+    mut env: JNIEnv,
+    _class: JClass,
+    names_packed: JString,
+) -> jstring {
+    let packed = match req_jstring(&mut env, &names_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_files::breadcrumb(&packed))
+}
+
+/// JNI: `RustBridge.nativeUiFilesPasteVisible(clipboardCount, inFolder)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesPasteVisible(
+    _env: JNIEnv,
+    _class: JClass,
+    clipboard_count: jlong,
+    in_folder: jboolean,
+) -> jboolean {
+    jbool(ui_files::paste_visible(clipboard_count, in_folder != 0))
+}
+
+/// JNI: `RustBridge.nativeUiFilesActionBar(count)` — "tampil(0|1)|teks".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesActionBar(
+    mut env: JNIEnv,
+    _class: JClass,
+    count: jlong,
+) -> jstring {
+    new_jstring(&mut env, &ui_files::action_bar(count))
+}
+
+/// JNI: `RustBridge.nativeUiFilesBackAction(selected, depth)` — "clear"|"up"|"back".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesBackAction(
+    mut env: JNIEnv,
+    _class: JClass,
+    selected: jlong,
+    depth: jlong,
+) -> jstring {
+    new_jstring(&mut env, ui_files::back_action(selected, depth))
+}
+
+/// JNI: `RustBridge.nativeUiFilesInvertSelection(visiblePacked, selectedPacked)` — nama dipisah baris.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesInvertSelection(
+    mut env: JNIEnv,
+    _class: JClass,
+    visible_packed: JString,
+    selected_packed: JString,
+) -> jstring {
+    let visible = match req_jstring(&mut env, &visible_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let selected = match req_jstring(&mut env, &selected_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_files::invert_selection(&visible, &selected))
+}
+
+/// JNI: `RustBridge.nativeUiFilesSensitiveTop(root, file)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesSensitiveTop(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    file: JString,
+) -> jboolean {
+    let root = match req_jstring(&mut env, &root) {
+        Some(v) => v,
+        None => return 0,
+    };
+    let file = match req_jstring(&mut env, &file) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_files::sensitive_top(&root, &file))
+}
+
+/// JNI: `RustBridge.nativeUiFilesShareCheck(itemsPacked)` — "err_folder"|"err_log"|"ok_single"|"ok_multi".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesShareCheck(
+    mut env: JNIEnv,
+    _class: JClass,
+    items_packed: JString,
+) -> jstring {
+    let packed = match req_jstring(&mut env, &items_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, ui_files::share_check(&packed))
+}
+
+/// JNI: `RustBridge.nativeUiFilesExportHasSensitive(itemsPacked)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesExportHasSensitive(
+    mut env: JNIEnv,
+    _class: JClass,
+    items_packed: JString,
+) -> jboolean {
+    let packed = match req_jstring(&mut env, &items_packed) {
+        Some(v) => v,
+        None => return 0,
+    };
+    jbool(ui_files::export_has_sensitive(&packed))
+}
+
+/// JNI: `RustBridge.nativeUiFilesPickSizeOk(size)` — <= 100 MB.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesPickSizeOk(
+    _env: JNIEnv,
+    _class: JClass,
+    size: jlong,
+) -> jboolean {
+    jbool(ui_files::pick_size_ok(size))
+}
+
+/// JNI: `RustBridge.nativeUiFilesClipboardToast(count, cut)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesClipboardToast(
+    mut env: JNIEnv,
+    _class: JClass,
+    count: jlong,
+    cut: jboolean,
+) -> jstring {
+    new_jstring(
+        &mut env,
+        &ui_files::clipboard_toast(count, cut != 0),
+    )
+}
+
+/// JNI: `RustBridge.nativeUiFilesDeleteTitle(count)` — "Hapus N item?".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesDeleteTitle(
+    mut env: JNIEnv,
+    _class: JClass,
+    count: jlong,
+) -> jstring {
+    new_jstring(&mut env, &ui_files::delete_title(count))
+}
+
+/// JNI: `RustBridge.nativeUiFilesMoveTitle(count)` — "Pindah N item ke…".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesMoveTitle(
+    mut env: JNIEnv,
+    _class: JClass,
+    count: jlong,
+) -> jstring {
+    new_jstring(&mut env, &ui_files::move_title(count))
+}
+
+/// JNI: `RustBridge.nativeUiFilesNewFolderTitle(dir)` — "Buat folder di \"...\"".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesNewFolderTitle(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    let dir = match req_jstring(&mut env, &dir) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_files::new_folder_title(&dir))
+}
+
+/// JNI: `RustBridge.nativeUiFilesViewerKind(ext)` — "image"|"text"|"video"|"unsupported".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesViewerKind(
+    mut env: JNIEnv,
+    _class: JClass,
+    ext: JString,
+) -> jstring {
+    let ext = match req_jstring(&mut env, &ext) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, ui_files::viewer_kind(&ext))
+}
+
+/// JNI: `RustBridge.nativeUiFilesImageSample(maxSide)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesImageSample(
+    _env: JNIEnv,
+    _class: JClass,
+    max_side: jlong,
+) -> jlong {
+    ui_files::image_sample(max_side)
+}
+
+/// JNI: `RustBridge.nativeUiFilesTextTooBig(len)` — > 512 KB.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesTextTooBig(
+    _env: JNIEnv,
+    _class: JClass,
+    len: jlong,
+) -> jboolean {
+    jbool(ui_files::text_too_big(len))
+}
+
+/// JNI: `RustBridge.nativeUiFilesTextBigMessage(sizeText)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesTextBigMessage(
+    mut env: JNIEnv,
+    _class: JClass,
+    size_text: JString,
+) -> jstring {
+    let size_text = match req_jstring(&mut env, &size_text) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, &ui_files::text_big_message(&size_text))
+}
+
+/// JNI: `RustBridge.nativeUiFilesDetailsText(...)` — isi dialog Detail.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesDetailsText(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    is_dir: jboolean,
+    mime: JString,
+    size_text: JString,
+    total_text: JString,
+    files: jlong,
+    folders: jlong,
+    date_text: JString,
+    rel: JString,
+) -> jstring {
+    let name = match req_jstring(&mut env, &name) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let mime = match req_jstring(&mut env, &mime) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let size_text = match req_jstring(&mut env, &size_text) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let total_text = match req_jstring(&mut env, &total_text) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let date_text = match req_jstring(&mut env, &date_text) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let rel = match req_jstring(&mut env, &rel) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let out = ui_files::details_text(
+        &name,
+        is_dir != 0,
+        &mime,
+        &size_text,
+        &total_text,
+        files,
+        folders,
+        &date_text,
+        &rel,
+    );
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeUiFilesAddSpaceValidate(name, selectedSite, customUrl)` — "ok|url"|"err|pesan".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiFilesAddSpaceValidate(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    selected_site: JString,
+    custom_url: JString,
+) -> jstring {
+    let name = match req_jstring(&mut env, &name) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let selected_site = match req_jstring(&mut env, &selected_site) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let custom_url = match req_jstring(&mut env, &custom_url) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(
+        &mut env,
+        &ui_files::add_space_validate(&name, &selected_site, &custom_url),
+    )
+}
+
+// ---- ui_settings: Pengaturan ----
+
+/// JNI: `RustBridge.nativeUiSettingsIntervalLabel(ms)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiSettingsIntervalLabel(
+    mut env: JNIEnv,
+    _class: JClass,
+    ms: jlong,
+) -> jstring {
+    new_jstring(&mut env, ui_settings::interval_label(ms))
+}
+
+/// JNI: `RustBridge.nativeUiSettingsIntervalOptions()` — "label|nilai" per baris.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiSettingsIntervalOptions(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    new_jstring(&mut env, ui_settings::interval_options())
+}
+
+/// JNI: `RustBridge.nativeUiSettingsIntervalChecked(currentMs)` — indeks 0..2.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiSettingsIntervalChecked(
+    _env: JNIEnv,
+    _class: JClass,
+    current_ms: jlong,
+) -> jint {
+    ui_settings::interval_checked(current_ms)
+}
+
+/// JNI: `RustBridge.nativeUiSettingsBatteryText(ignored)` — "teks|warna".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiSettingsBatteryText(
+    mut env: JNIEnv,
+    _class: JClass,
+    ignored: jboolean,
+) -> jstring {
+    let (text, color) = ui_settings::battery_text(ignored != 0);
+    new_jstring(&mut env, &format!("{}|{}", text, color))
+}
+
+/// JNI: `RustBridge.nativeUiSettingsGuardToast(checked)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiSettingsGuardToast(
+    mut env: JNIEnv,
+    _class: JClass,
+    checked: jboolean,
+) -> jstring {
+    new_jstring(&mut env, ui_settings::guard_toast(checked != 0))
+}
+
+/// JNI: `RustBridge.nativeUiSettingsRefreshDecision(...)` — keputusan refresh tampilan.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiSettingsRefreshDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    lock_enabled: jboolean,
+    guard_enabled: jboolean,
+    interval_ms: jlong,
+    battery_ignored: jboolean,
+    api_enabled: jboolean,
+    show_hidden: jboolean,
+) -> jstring {
+    let out = ui_settings::refresh_decision(
+        lock_enabled != 0,
+        guard_enabled != 0,
+        interval_ms,
+        battery_ignored != 0,
+        api_enabled != 0,
+        show_hidden != 0,
+    );
+    new_jstring(&mut env, &out)
+}
+
+// ---- ui_launcher: peluncur + dialog pilih Space ----
+
+/// JNI: `RustBridge.nativeUiLauncherPlan(presentBits)` — "flags|extra,extra,...".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherPlan(
+    mut env: JNIEnv,
+    _class: JClass,
+    present_bits: jint,
+) -> jstring {
+    new_jstring(
+        &mut env,
+        &ui_launcher::launcher_plan(present_bits as u32),
+    )
+}
+
+/// JNI: `RustBridge.nativeUiLauncherPickerStatus(limit, frozen, loggedIn)` — "teks|warna".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherPickerStatus(
+    mut env: JNIEnv,
+    _class: JClass,
+    limit: JString,
+    frozen: jboolean,
+    logged_in: jboolean,
+) -> jstring {
+    let limit_opt = opt_limit(&mut env, &limit);
+    let out = ui_launcher::picker_status(limit_opt.as_deref(), frozen != 0, logged_in != 0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeUiLauncherPickerIsLive(frozen, thumbAgeMs)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherPickerIsLive(
+    _env: JNIEnv,
+    _class: JClass,
+    frozen: jboolean,
+    thumb_age_ms: jlong,
+) -> jboolean {
+    jbool(ui_launcher::picker_is_live(frozen != 0, thumb_age_ms))
+}
+
+/// JNI: `RustBridge.nativeUiLauncherPickerLiveOnly(spacesPacked, excludeSuffix, livePacked)` — slot dipisah koma.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherPickerLiveOnly(
+    mut env: JNIEnv,
+    _class: JClass,
+    spaces_packed: JString,
+    exclude_suffix: JString,
+    live_packed: JString,
+) -> jstring {
+    let spaces = match req_jstring(&mut env, &spaces_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let exclude = match req_jstring(&mut env, &exclude_suffix) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    let live = match req_jstring(&mut env, &live_packed) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(
+        &mut env,
+        &ui_launcher::picker_live_only(&spaces, &exclude, &live),
+    )
+}
+
+/// JNI: `RustBridge.nativeUiLauncherDisplayUrl(url)` — buang skema.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherDisplayUrl(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let url = match req_jstring(&mut env, &url) {
+        Some(v) => v,
+        None => return std::ptr::null_mut(),
+    };
+    new_jstring(&mut env, ui_launcher::display_url(&url))
 }
 
 #[cfg(test)]

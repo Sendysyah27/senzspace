@@ -190,8 +190,7 @@ pub fn looks_like_text(b: &[u8]) -> bool {
 /// `sniffExtension`: magic bytes -> ekstensi (urutan persis Kotlin).
 pub fn sniff_extension(b: &[u8]) -> Option<&'static str> {
     fn eq(b: &[u8], off: usize, vs: &[u8]) -> bool {
-        b.len() > off + vs.len() - 1
-            && vs.iter().enumerate().all(|(i, v)| b[off + i] == *v)
+        b.len() > off + vs.len() - 1 && vs.iter().enumerate().all(|(i, v)| b[off + i] == *v)
     }
     if eq(b, 0, &[0x52, 0x49, 0x46, 0x46]) && eq(b, 8, &[0x57, 0x41, 0x56, 0x45]) {
         return Some("wav");
@@ -472,11 +471,8 @@ pub fn parse_studio_dashboard(raw: &str) -> Option<DashboardData> {
             }
         }
     }
-    let all_empty = p[0].is_empty()
-        && p[1].is_empty()
-        && p[2].is_empty()
-        && p[3].is_empty()
-        && top.is_empty();
+    let all_empty =
+        p[0].is_empty() && p[1].is_empty() && p[2].is_empty() && p[3].is_empty() && top.is_empty();
     Some(DashboardData {
         channel: p[0].to_string(),
         subscribers: p[1].to_string(),
@@ -590,9 +586,7 @@ pub fn classify_prompt_fill_verify(raw: &str) -> (String, String) {
     let parts: Vec<&str> = raw.split('|').collect();
     let code = parts.get(1).copied().unwrap_or("");
     match code {
-        "ok" | "nocomposer" | "nosend" | "senddisabled" => {
-            (code.to_string(), String::new())
-        }
+        "ok" | "nocomposer" | "nosend" | "senddisabled" => (code.to_string(), String::new()),
         "mismatch" => (
             "mismatch".to_string(),
             parts.get(2..).map(|p| p.join("|")).unwrap_or_default(),
@@ -748,9 +742,7 @@ pub fn studio_upload_diagnose_decision(raw: &str, tries_left: i64) -> (String, S
 /// Keputusan `waitTtsDone` (`dl|ready`): `"ready"`, `"retry"`, `"fail"`.
 pub fn wait_tts_done_decision(raw: &str, tries_left: i64) -> &'static str {
     let parts: Vec<&str> = raw.split('|').collect();
-    if parts.first().copied().unwrap_or("") == "1"
-        && parts.get(1).copied().unwrap_or("") == "1"
-    {
+    if parts.first().copied().unwrap_or("") == "1" && parts.get(1).copied().unwrap_or("") == "1" {
         "ready"
     } else if tries_left <= 0 {
         "fail"
@@ -884,22 +876,13 @@ pub fn blob_diag_json(state: &BlobDiagState) -> String {
 pub fn blob_diag_parse(s: &str) -> BlobDiagState {
     let v: serde_json::Value = serde_json::from_str(s).unwrap_or(json!({}));
     BlobDiagState {
-        iframes: v
-            .get("iframes")
-            .and_then(|x| x.as_i64())
-            .unwrap_or(0),
-        core_reqs: v
-            .get("coreReqs")
-            .and_then(|x| x.as_i64())
-            .unwrap_or(0),
+        iframes: v.get("iframes").and_then(|x| x.as_i64()).unwrap_or(0),
+        core_reqs: v.get("coreReqs").and_then(|x| x.as_i64()).unwrap_or(0),
         fetch_tried: v
             .get("fetchTried")
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
-        fetch_ok: v
-            .get("fetchOk")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(false),
+        fetch_ok: v.get("fetchOk").and_then(|x| x.as_bool()).unwrap_or(false),
     }
 }
 
@@ -1022,7 +1005,10 @@ mod tests {
         // Batas inklusif 0,5 dtk tetap "ok" (fixture harness Test F).
         let g = record_gate(0.5, 0.5, 2, 5000, "ok");
         assert_eq!(g.effective_verdict, "ok");
-        assert_eq!(g.detail, "tertangkap 0.5 dtk dari 0.5 dtk (2 chunk, 5000 byte)");
+        assert_eq!(
+            g.detail,
+            "tertangkap 0.5 dtk dari 0.5 dtk (2 chunk, 5000 byte)"
+        );
         // NaN < 0,5 false -> "ok" dipertahankan (perilaku Kotlin verbatim).
         let g = record_gate(0.0, f64::NAN, 1, 10, "ok");
         assert_eq!(g.effective_verdict, "ok");
@@ -1061,13 +1047,22 @@ mod tests {
             record_fail_message("metadata-timeout"),
             "metadata audio tidak ke-load (10 dtk)"
         );
-        assert_eq!(record_fail_message("play-denied"), "play audio ditolak halaman");
+        assert_eq!(
+            record_fail_message("play-denied"),
+            "play audio ditolak halaman"
+        );
         assert_eq!(
             record_fail_message("not-playing"),
             "audio tidak kunjung main (play tidak jalan)"
         );
-        assert_eq!(record_fail_message("no-stream"), "captureStream tidak tersedia");
-        assert_eq!(record_fail_message("no-recorder"), "MediaRecorder tidak bisa dibuat");
+        assert_eq!(
+            record_fail_message("no-stream"),
+            "captureStream tidak tersedia"
+        );
+        assert_eq!(
+            record_fail_message("no-recorder"),
+            "MediaRecorder tidak bisa dibuat"
+        );
         assert_eq!(record_fail_message("rec-start-fail"), "rec.start gagal");
         assert_eq!(
             record_fail_message("recorder-error"),
@@ -1077,10 +1072,7 @@ mod tests {
             record_fail_message("spa-detached"),
             "elemen audio SPA diganti saat rekam"
         );
-        assert_eq!(
-            record_fail_message("aneh"),
-            "rekam langsung gagal (aneh)"
-        );
+        assert_eq!(record_fail_message("aneh"), "rekam langsung gagal (aneh)");
     }
 
     #[test]
@@ -1113,10 +1105,7 @@ mod tests {
         assert!(!looks_like_text(b""));
         assert!(!looks_like_text(&[0, 1, 2, 3, 4, 5]));
         // Nama tebakan .bin diganti hasil sniff.
-        assert_eq!(
-            fix_extension("abc123.bin", b"RIFF....WAVE"),
-            "abc123.wav"
-        );
+        assert_eq!(fix_extension("abc123.bin", b"RIFF....WAVE"), "abc123.wav");
         // Ekstensi sudah benar -> nama utuh.
         assert_eq!(fix_extension("lagu.mp3", b"ID3...."), "lagu.mp3");
         // Ekstensi lain (bukan bin/txt/kosong) dipertahankan.
@@ -1156,10 +1145,15 @@ mod tests {
         assert!(schedule_date_ok("1 Des 2026", 1, 12, "12/01/2026"));
         assert!(!schedule_date_ok("Dec 2, 2026", 1, 12, "12/01/2026"));
         assert_eq!(
-            extract_studio_channel_id("https://studio.youtube.com/channel/UC7rrm3SXErKOFaafDUwPddw/videos"),
+            extract_studio_channel_id(
+                "https://studio.youtube.com/channel/UC7rrm3SXErKOFaafDUwPddw/videos"
+            ),
             Some("UC7rrm3SXErKOFaafDUwPddw".to_string())
         );
-        assert_eq!(extract_studio_channel_id("https://studio.youtube.com/"), None);
+        assert_eq!(
+            extract_studio_channel_id("https://studio.youtube.com/"),
+            None
+        );
     }
 
     #[test]
@@ -1274,7 +1268,10 @@ mod tests {
     #[test]
     fn klasifikasi_tts_dan_studio() {
         // editor: Speaker 1 + kolom.
-        let d = tts_diagnose_decision("2|0|0|Gemini 3.8 Flash Lite TTS|1|0|Style,Script|btn|/generate-speech|0", 5);
+        let d = tts_diagnose_decision(
+            "2|0|0|Gemini 3.8 Flash Lite TTS|1|0|Style,Script|btn|/generate-speech|0",
+            5,
+        );
         assert_eq!(d.decision, "editor");
         assert_eq!(d.model_text, "Gemini 3.8 Flash Lite TTS");
         // create: kartu Create new dialog.
@@ -1311,10 +1308,7 @@ mod tests {
         assert_eq!(wait_tts_done_decision("0|0", 0), "fail");
         assert_eq!(studio_next_enabled_decision("1", 15), "click");
         assert_eq!(studio_next_enabled_decision("disabled", 15), "retry");
-        assert_eq!(
-            studio_next_enabled_decision("disabled", 0),
-            "fail_disabled"
-        );
+        assert_eq!(studio_next_enabled_decision("disabled", 0), "fail_disabled");
         assert_eq!(studio_next_enabled_decision("0", 15), "fail_notfound");
         assert_eq!(studio_processing_decision("1|87", 180).0, "done");
         assert_eq!(studio_processing_decision("0|45", 180).0, "retry");

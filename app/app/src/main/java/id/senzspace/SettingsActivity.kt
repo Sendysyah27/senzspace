@@ -261,13 +261,15 @@ class SettingsActivity : AppCompatActivity() {
                 for (e in SpaceRegistry.load(this)) {
                     KeepAlive.start(this, SpaceRegistry.suffixForSlot(e.slot), e.name)
                 }
-                Toast.makeText(this, "Guard anti-kill hidup", Toast.LENGTH_SHORT).show()
+                // Fase 6: teks toast diputuskan Rust
+                // (ui_settings::guard_toast); fallback teks lama.
+                Toast.makeText(this, guardToastText(checked), Toast.LENGTH_SHORT).show()
             } else {
                 for (e in SpaceRegistry.load(this)) {
                     KeepAlive.stop(this, SpaceRegistry.suffixForSlot(e.slot))
                 }
                 KeepAliveService.cancelSummary(this)
-                Toast.makeText(this, "Guard anti-kill mati", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, guardToastText(checked), Toast.LENGTH_SHORT).show()
             }
             refresh()
         }
@@ -605,6 +607,15 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun uiPrefs() = getSharedPreferences("senzspace_ui", MODE_PRIVATE)
 
+    /** Teks toast saklar guard — Rust bila hidup, teks lama bila gagal. */
+    private fun guardToastText(checked: Boolean): String {
+        return try {
+            RustBridge.nativeUiSettingsGuardToast(checked)
+        } catch (t: Throwable) {
+            if (checked) "Guard anti-kill hidup" else "Guard anti-kill mati"
+        }
+    }
+
     private fun isGuardEnabled(): Boolean =
         uiPrefs().getBoolean("guard_enabled", true)
 
@@ -612,17 +623,36 @@ class SettingsActivity : AppCompatActivity() {
         uiPrefs().edit().putBoolean("guard_enabled", on).apply()
     }
 
-    private fun intervalLabel(ms: Long): String = when (ms) {
+    // Fase 6: label interval diputuskan Rust (ui_settings::
+    // interval_label); fallback legacyIntervalLabel.
+    private fun intervalLabel(ms: Long): String {
+        return try {
+            RustBridge.nativeUiSettingsIntervalLabel(ms)
+        } catch (t: Throwable) {
+            legacyIntervalLabel(ms)
+        }
+    }
+
+    /** Implementasi lama intervalLabel (verbatim, fase 6). */
+    private fun legacyIntervalLabel(ms: Long): String = when (ms) {
         5000L -> "5 detik"
         10000L -> "10 detik"
         else -> "2 detik"
     }
 
     private fun showIntervalDialog() {
-        val options = arrayOf("2 detik (paling live)", "5 detik", "10 detik (hemat)")
-        val values = longArrayOf(2000L, 5000L, 10000L)
-        val current = uiPrefs().getLong("live_interval_ms", 2000L)
-        val checked = values.indexOf(current).let { if (it < 0) 0 else it }
+        // Fase 6: opsi + indeks tercentang diputuskan Rust
+        // (ui_settings::interval_options / interval_checked).
+        val (options, values, checked) = try {
+            val packed = RustBridge.nativeUiSettingsIntervalOptions()
+            val rows = packed.split("\n")
+            val opts = rows.map { it.substringBefore("|") }.toTypedArray()
+            val vals = rows.map { it.substringAfter("|").toLong() }.toLongArray()
+            val cur = uiPrefs().getLong("live_interval_ms", 2000L)
+            Triple(opts, vals, RustBridge.nativeUiSettingsIntervalChecked(cur))
+        } catch (t: Throwable) {
+            legacyIntervalDialogData()
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle("Refresh Multi Live")
             .setSingleChoiceItems(options, checked) { dialog, which ->
@@ -633,6 +663,15 @@ class SettingsActivity : AppCompatActivity() {
             }
             .setNegativeButton("Batal", null)
             .show()
+    }
+
+    /** Opsi dialog interval — implementasi lama (verbatim, fase 6). */
+    private fun legacyIntervalDialogData(): Triple<Array<String>, LongArray, Int> {
+        val options = arrayOf("2 detik (paling live)", "5 detik", "10 detik (hemat)")
+        val values = longArrayOf(2000L, 5000L, 10000L)
+        val current = uiPrefs().getLong("live_interval_ms", 2000L)
+        val checked = values.indexOf(current).let { if (it < 0) 0 else it }
+        return Triple(options, values, checked)
     }
 
     private fun batteryIgnored(): Boolean {
@@ -666,14 +705,42 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        refresh()
+    /** Terapkan keputusan refresh dari Rust (ui_settings::
+     *  refresh_decision): "ganti_pin|guard|label_interval|
+     *  teks_baterai|warna_baterai|api|hidden". */
+    private fun applyRustRefresh(enabled: Boolean) {
+        val decision = RustBridge.nativeUiSettingsRefreshDecision(
+            enabled,
+            isGuardEnabled(),
+            uiPrefs().getLong("live_interval_ms", 2000L),
+            batteryIgnored(),
+            ApiToken.isEnabled(this),
+            uiPrefs().getBoolean("fm_show_hidden", false)
+        )
+        val parts = decision.split("|")
+        require(parts.size == 7) { "refresh_decision cacat: $decision" }
+        changePinBtn.visibility =
+            if (parts[0] == "1") android.view.View.VISIBLE else android.view.View.GONE
+        if (::guardSwitch.isInitialized) {
+            guardSwitch.isChecked = parts[1] == "1"
+        }
+        if (::intervalValue.isInitialized) {
+            intervalValue.text = parts[2]
+        }
+        if (::batteryStatus.isInitialized) {
+            batteryStatus.text = parts[3]
+            batteryStatus.setTextColor(Color.parseColor(parts[4]))
+        }
+        if (::apiSwitch.isInitialized) {
+            apiSwitch.isChecked = parts[5] == "1"
+        }
+        if (::hiddenSwitch.isInitialized) {
+            hiddenSwitch.isChecked = parts[6] == "1"
+        }
     }
 
-    private fun refresh() {
-        val enabled = LockStore.isEnabled(this)
-        lockSwitch.isChecked = enabled
+    /** Keputusan refresh — implementasi lama (verbatim, fase 6). */
+    private fun legacyRefreshToggles(enabled: Boolean) {
         changePinBtn.visibility =
             if (enabled) android.view.View.VISIBLE else android.view.View.GONE
         if (::guardSwitch.isInitialized) {
@@ -691,14 +758,33 @@ class SettingsActivity : AppCompatActivity() {
                 Color.parseColor(if (ignored) "#34D399" else "#FBBF24")
             )
         }
-        if (::exportPathValue.isInitialized) {
-            exportPathValue.text = FileStore.exportLocationLabel(this)
+        if (::apiSwitch.isInitialized) {
+            apiSwitch.isChecked = ApiToken.isEnabled(this)
         }
         if (::hiddenSwitch.isInitialized) {
             hiddenSwitch.isChecked = uiPrefs().getBoolean("fm_show_hidden", false)
         }
-        if (::apiSwitch.isInitialized) {
-            apiSwitch.isChecked = ApiToken.isEnabled(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    private fun refresh() {
+        val enabled = LockStore.isEnabled(this)
+        lockSwitch.isChecked = enabled
+        // Fase 6: keputusan refresh (visibilitas tombol ganti PIN,
+        // saklar guard, label interval, teks+warna baterai, saklar
+        // API, saklar file tersembunyi) diputuskan Rust
+        // (ui_settings::refresh_decision); fallback legacy.
+        try {
+            applyRustRefresh(enabled)
+        } catch (t: Throwable) {
+            legacyRefreshToggles(enabled)
+        }
+        if (::exportPathValue.isInitialized) {
+            exportPathValue.text = FileStore.exportLocationLabel(this)
         }
         if (::webviewDebugSwitch.isInitialized) {
             webviewDebugSwitch.isChecked = BrowserActivity.isWebViewDebuggingEnabled(this)

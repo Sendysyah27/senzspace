@@ -48,6 +48,11 @@ pub mod jsonx;
 pub mod lock;
 pub mod slot_registry;
 pub mod space_status;
+pub mod ui_files;
+pub mod ui_launcher;
+pub mod ui_lock;
+pub mod ui_nav;
+pub mod ui_settings;
 
 /// Batas maksimal Space (D1).
 pub const MAX_SPACES: usize = 10;

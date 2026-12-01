@@ -139,23 +139,20 @@ class LockActivity : AppCompatActivity() {
                 }
             }
             btn.setOnClickListener {
-                when (k) {
-                    "" -> Unit
-                    "⌫" -> {
-                        if (entered.isNotEmpty()) {
-                            entered = entered.dropLast(1)
-                            renderDots()
-                        }
-                    }
-                    else -> {
-                        if (entered.length < 4) {
-                            entered += k
-                            renderDots()
-                            if (entered.length == 4) {
-                                handler.postDelayed({ onPinComplete() }, 150)
-                            }
-                        }
-                    }
+                if (k == "") return@setOnClickListener
+                // Fase 6: satu ketukan keypad diputuskan Rust
+                // (ui_lock::keypad_step) — "entered_baru|complete(0|1)".
+                val (next, done) = try {
+                    val packed = RustBridge.nativeUiLockKeypadStep(entered, k)
+                    val parts = packed.split("|", limit = 2)
+                    parts[0] to (parts[1] == "1")
+                } catch (t: Throwable) {
+                    legacyKeypadStep(entered, k)
+                }
+                entered = next
+                renderDots()
+                if (done) {
+                    handler.postDelayed({ onPinComplete() }, 150)
                 }
             }
             keypad.addView(btn)
@@ -176,8 +173,15 @@ class LockActivity : AppCompatActivity() {
             ).apply { topMargin = 32 }
         }
         val bioAvailable = biometricAvailable()
+        // Fase 6: tombol biometrik tampil diputuskan Rust
+        // (ui_lock::biometric_visible); fallback ekspresi lama.
+        val bioVisible = try {
+            RustBridge.nativeUiLockBiometricVisible(mode, bioAvailable)
+        } catch (t: Throwable) {
+            mode == MODE_VERIFY && bioAvailable
+        }
         bioBtn.visibility =
-            if (mode == MODE_VERIFY && bioAvailable) android.view.View.VISIBLE
+            if (bioVisible) android.view.View.VISIBLE
             else android.view.View.GONE
         bioBtn.setOnClickListener { showBiometric() }
 
@@ -195,7 +199,16 @@ class LockActivity : AppCompatActivity() {
         refreshLockout()
 
         // Di mode buka-app, tawarkan biometrik langsung bila tersedia.
-        if (mode == MODE_VERIFY && bioAvailable && !LockStore.isLockedOut(this)) {
+        // Fase 6: penawaran otomatis diputuskan Rust
+        // (ui_lock::biometric_auto); fallback kondisi lama.
+        val bioAuto = try {
+            RustBridge.nativeUiLockBiometricAuto(
+                mode, bioAvailable, LockStore.isLockedOut(this)
+            )
+        } catch (t: Throwable) {
+            mode == MODE_VERIFY && bioAvailable && !LockStore.isLockedOut(this)
+        }
+        if (bioAuto) {
             handler.postDelayed({ showBiometric() }, 400)
         }
     }
@@ -206,7 +219,21 @@ class LockActivity : AppCompatActivity() {
         super.onBackPressed()
     }
 
+    // Fase 6: judul + subjudul langkah diputuskan Rust
+    // (ui_lock::step_text) — "judul\nsubjudul".
     private fun updateStepText() {
+        try {
+            val packed = RustBridge.nativeUiLockStepText(mode, step)
+            val parts = packed.split("\n", limit = 2)
+            titleView.text = parts[0]
+            subView.text = parts[1]
+        } catch (t: Throwable) {
+            legacyUpdateStepText()
+        }
+    }
+
+    /** Implementasi lama updateStepText (verbatim, fase 6). */
+    private fun legacyUpdateStepText() {
         when (mode) {
             MODE_VERIFY -> {
                 titleView.text = "Masukkan PIN"
@@ -236,12 +263,27 @@ class LockActivity : AppCompatActivity() {
         }
     }
 
+    // Fase 6: titik-titik PIN diputuskan Rust (ui_lock::dots_text).
     private fun renderDots() {
-        dots.text = (0 until 4).joinToString("  ") { i ->
+        dots.text = try {
+            RustBridge.nativeUiLockDotsText(entered.length)
+        } catch (t: Throwable) {
+            legacyDotsText()
+        }
+    }
+
+    /** Implementasi lama renderDots (verbatim, fase 6). */
+    private fun legacyDotsText(): String {
+        return (0 until 4).joinToString("  ") { i ->
             if (i < entered.length) "●" else "○"
         }
     }
 
+    // Fase 6: PIN lengkap — keputusan dari Rust (ui_lock::
+    // pin_complete), "aksi|step_berikut|error|toast".
+    // Efek samping LockStore dihitung SEKALI di computePinInputs
+    // (urutan persis aslinya); bila Rust gagal, keputusan dihitung
+    // cermin Kotlin murni (legacyPinDecision) — tanpa mutasi ganda.
     private fun onPinComplete() {
         if (LockStore.isLockedOut(this)) {
             entered = ""
@@ -249,79 +291,159 @@ class LockActivity : AppCompatActivity() {
             refreshLockout()
             return
         }
-        when (mode) {
+        val inputs = computePinInputs()
+        val decision = try {
+            RustBridge.nativeUiLockPinComplete(
+                mode, step, entered, firstPin,
+                inputs.first, inputs.second, inputs.third
+            )
+        } catch (t: Throwable) {
+            legacyPinDecision(
+                mode, step, entered, firstPin,
+                inputs.first, inputs.second, inputs.third
+            )
+        }
+        applyPinDecision(decision)
+    }
+
+    /** Masukan keputusan PIN: (verifyOk, failN, failLockout).
+     *  verify = baca saja; salah -> recordFailure (sekali) +
+     *  isLockedOut; change step 0 benar -> resetFailures. */
+    private fun computePinInputs(): Triple<Boolean, Int, Boolean> {
+        return when (mode) {
             MODE_VERIFY -> {
                 if (LockStore.verifyPin(this, entered)) {
-                    LockStore.resetFailures(this)
-                    unlockOk()
+                    Triple(true, 0, false)
                 } else {
                     val n = LockStore.recordFailure(this)
-                    entered = ""
-                    renderDots()
-                    if (LockStore.isLockedOut(this)) {
-                        errorView.text = "5× salah — jeda 30 detik"
-                        refreshLockout()
-                    } else {
-                        errorView.text = "PIN salah — sisa ${LockStore.MAX_ATTEMPTS - n}× coba"
-                    }
-                }
-            }
-            MODE_SETUP -> {
-                if (step == 0) {
-                    firstPin = entered
-                    entered = ""
-                    step = 1
-                    updateStepText()
-                    renderDots()
-                } else {
-                    if (entered == firstPin) {
-                        LockStore.setupPin(this, entered)
-                        Toast.makeText(this, "PIN dibuat — kunci app aktif", Toast.LENGTH_SHORT).show()
-                        unlockOk()
-                    } else {
-                        entered = ""
-                        firstPin = ""
-                        step = 0
-                        updateStepText()
-                        renderDots()
-                        errorView.text = "PIN tidak sama — ulangi dari awal"
-                    }
+                    Triple(false, n, LockStore.isLockedOut(this))
                 }
             }
             MODE_CHANGE -> {
                 if (step == 0) {
                     if (LockStore.verifyPin(this, entered)) {
                         LockStore.resetFailures(this)
-                        entered = ""
-                        step = 1
-                        errorView.text = ""
-                        updateStepText()
-                        renderDots()
+                        Triple(true, 0, false)
                     } else {
                         LockStore.recordFailure(this)
-                        entered = ""
-                        renderDots()
-                        errorView.text = "PIN lama salah"
+                        Triple(false, 0, false)
                     }
-                } else if (step == 1) {
-                    firstPin = entered
-                    entered = ""
-                    step = 2
-                    updateStepText()
-                    renderDots()
                 } else {
-                    if (entered == firstPin) {
-                        LockStore.setupPin(this, entered)
-                        Toast.makeText(this, "PIN diganti", Toast.LENGTH_SHORT).show()
-                        unlockOk()
-                    } else {
-                        entered = ""
-                        firstPin = ""
-                        step = 1
-                        updateStepText()
-                        renderDots()
-                        errorView.text = "PIN tidak sama — ulangi PIN baru"
-                    }
+                    Triple(false, 0, false)
+                }
+            }
+            else -> Triple(false, 0, false)
+        }
+    }
+
+    /** Keputusan PIN — cermin Kotlin murni dari Rust ui_lock::
+     *  pin_complete (pohon keputusan onPinComplete asli).
+     *  Dipakai bila Rust gagal; TIDAK menyentuh LockStore. */
+    private fun legacyPinDecision(
+        mode: String,
+        step: Int,
+        entered: String,
+        firstPin: String,
+        verifyOk: Boolean,
+        failN: Int,
+        failLockout: Boolean
+    ): String {
+        return when (mode) {
+            MODE_VERIFY -> {
+                if (verifyOk) "unlock|0||"
+                else if (failLockout) "wrong_lockout|0|5× salah — jeda 30 detik|"
+                else "wrong|0|PIN salah — sisa ${LockStore.MAX_ATTEMPTS - failN}× coba|"
+            }
+            MODE_SETUP -> {
+                if (step == 0) "advance|1||"
+                else if (entered == firstPin) "unlock_setup|0||PIN dibuat — kunci app aktif"
+                else "mismatch_setup|0|PIN tidak sama — ulangi dari awal|"
+            }
+            MODE_CHANGE -> {
+                if (step == 0) {
+                    if (verifyOk) "advance|1||" else "wrong_old|0|PIN lama salah|"
+                } else if (step == 1) {
+                    "advance|2||"
+                } else if (entered == firstPin) {
+                    "unlock_change|0||PIN diganti"
+                } else {
+                    "mismatch_change|1|PIN tidak sama — ulangi PIN baru|"
+                }
+            }
+            else -> "wrong|0|PIN salah — sisa 5× coba|"
+        }
+    }
+
+    /** Terapkan keputusan PIN ("aksi|step|error|toast") ke state
+     *  Activity + LockStore + tampilan. */
+    private fun applyPinDecision(decision: String) {
+        val parts = decision.split("|")
+        val action = parts[0]
+        val nextStep = parts[1].toInt()
+        val error = parts.getOrNull(2) ?: ""
+        val toast = parts.getOrNull(3) ?: ""
+        when (action) {
+            "unlock" -> {
+                LockStore.resetFailures(this)
+                unlockOk()
+            }
+            "unlock_setup", "unlock_change" -> {
+                LockStore.setupPin(this, entered)
+                if (toast.isNotEmpty()) {
+                    Toast.makeText(this, toast, Toast.LENGTH_SHORT).show()
+                }
+                unlockOk()
+            }
+            "advance" -> {
+                // Setup langkah 0 + change langkah 1 menyimpan PIN
+                // pertama; change langkah 0 tidak (tetap "").
+                if ((mode == MODE_SETUP && step == 0) ||
+                    (mode == MODE_CHANGE && step == 1)
+                ) {
+                    firstPin = entered
+                }
+                entered = ""
+                step = nextStep
+                // Bersihkan error lama (change langkah 0 benar
+                // menghapus "PIN lama salah"; di langkah lain error
+                // memang sudah kosong).
+                errorView.text = ""
+                updateStepText()
+                renderDots()
+            }
+            "wrong", "wrong_lockout", "wrong_old" -> {
+                entered = ""
+                renderDots()
+                errorView.text = error
+                if (action == "wrong_lockout") refreshLockout()
+            }
+            "mismatch_setup", "mismatch_change" -> {
+                entered = ""
+                firstPin = ""
+                step = nextStep
+                updateStepText()
+                renderDots()
+                errorView.text = error
+            }
+            else -> {
+                entered = ""
+                renderDots()
+                errorView.text = error
+            }
+        }
+    }
+
+    /** Satu ketukan keypad — implementasi lama (verbatim, fase 6). */
+    private fun legacyKeypadStep(entered: String, key: String): Pair<String, Boolean> {
+        return when (key) {
+            "" -> entered to false
+            "⌫" -> entered.dropLast(1) to false
+            else -> {
+                if (entered.length < 4) {
+                    val next = entered + key
+                    next to (next.length == 4)
+                } else {
+                    entered to false
                 }
             }
         }
@@ -392,7 +514,13 @@ class LockActivity : AppCompatActivity() {
             override fun run() {
                 val left = LockStore.lockoutRemainingMs(this@LockActivity)
                 if (left > 0) {
-                    errorView.text = "Jeda ${left / 1000 + 1} detik — coba lagi nanti"
+                    // Fase 6: teks hitung mundur diputuskan Rust
+                    // (ui_lock::lockout_tick_text); fallback ekspresi lama.
+                    errorView.text = try {
+                        RustBridge.nativeUiLockTickText(left)
+                    } catch (t: Throwable) {
+                        "Jeda ${left / 1000 + 1} detik — coba lagi nanti"
+                    }
                     handler.postDelayed(this, 1000)
                 } else {
                     errorView.text = ""

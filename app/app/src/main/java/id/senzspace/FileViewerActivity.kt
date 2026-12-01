@@ -109,14 +109,18 @@ class FileViewerActivity : Activity() {
         })
 
         // Isi menurut tipe file.
+        // Fase 6: jenis penampil diputuskan Rust
+        // (ui_files::viewer_kind); fallback legacyViewerKind.
         val ext = file.extension.lowercase()
-        when {
-            ext in listOf("jpg", "jpeg", "png", "webp", "gif") ->
-                root.addView(imageView(file))
-            ext in listOf("md", "txt", "srt", "json", "csv", "html", "htm") ->
-                root.addView(textView(file))
-            ext in listOf("mp4", "mov", "webm") ->
-                root.addView(videoView(file))
+        val kind = try {
+            RustBridge.nativeUiFilesViewerKind(ext)
+        } catch (t: Throwable) {
+            legacyViewerKind(ext)
+        }
+        when (kind) {
+            "image" -> root.addView(imageView(file))
+            "text" -> root.addView(textView(file))
+            "video" -> root.addView(videoView(file))
             else -> root.addView(unsupportedView(file))
         }
 
@@ -133,13 +137,31 @@ class FileViewerActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    /** Jenis penampil dari ekstensi — implementasi lama (verbatim,
+     *  fase 6) — fallback bila Rust gagal. */
+    private fun legacyViewerKind(ext: String): String {
+        return when {
+            ext in listOf("jpg", "jpeg", "png", "webp", "gif") -> "image"
+            ext in listOf("md", "txt", "srt", "json", "csv", "html", "htm") -> "text"
+            ext in listOf("mp4", "mov", "webm") -> "video"
+            else -> "unsupported"
+        }
+    }
+
     /** Gambar: decode dengan sampling supaya gambar besar tidak OOM. */
     private fun imageView(file: File): ImageView {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        var sample = 1
         val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-        while (maxSide / sample > MAX_IMAGE_SIDE) sample *= 2
+        // Fase 6: faktor sampling diputuskan Rust
+        // (ui_files::image_sample); fallback loop lama.
+        val sample = try {
+            RustBridge.nativeUiFilesImageSample(maxSide.toLong()).toInt()
+        } catch (t: Throwable) {
+            var s = 1
+            while (maxSide / s > MAX_IMAGE_SIDE) s *= 2
+            s
+        }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
         return ImageView(this).apply {
@@ -153,12 +175,25 @@ class FileViewerActivity : Activity() {
         }
     }
 
-    /** Teks: dibaca UTF-8, dibatasi 512KB supaya HP tidak ngos-ngosan. */
+    /** Teks: dibaca UTF-8, dibatasi 512KB supaya HP tidak ngos-ngosan.
+     *  Fase 6: batas + pesan diputuskan Rust (ui_files::
+     *  text_too_big / text_big_message); fallback ekspresi lama. */
     private fun textView(file: File): ScrollView {
-        val text = if (file.length() > MAX_TEXT_BYTES) {
-            "File terlalu besar untuk dilihat di sini " +
-                "(${FileStore.formatSize(file.length())}).\n" +
-                "Pakai tombol Buka di atas untuk membuka dengan app lain."
+        val tooBig = try {
+            RustBridge.nativeUiFilesTextTooBig(file.length())
+        } catch (t: Throwable) {
+            file.length() > MAX_TEXT_BYTES
+        }
+        val text = if (tooBig) {
+            try {
+                RustBridge.nativeUiFilesTextBigMessage(
+                    FileStore.formatSize(file.length())
+                )
+            } catch (t: Throwable) {
+                "File terlalu besar untuk dilihat di sini " +
+                    "(${FileStore.formatSize(file.length())}).\n" +
+                    "Pakai tombol Buka di atas untuk membuka dengan app lain."
+            }
         } else {
             try {
                 file.readText(Charsets.UTF_8)

@@ -19,8 +19,27 @@ import android.widget.TextView
 object SpacePickerDialog {
 
     /** Status Space untuk chip: (teks, warna). Limit mengalahkan
-     *  Beku/Aktif — sama seperti precedence chip di Beranda. */
+     *  Beku/Aktif — sama seperti precedence chip di Beranda.
+     *  Fase 6: teks + warna diputuskan Rust (ui_launcher::
+     *  picker_status); Kotlin hanya membaca keadaan (limit/beku/
+     *  login) dari Android. */
     fun statusOf(ctx: Context, entry: SpaceRegistry.SpaceEntry): Pair<String, String> {
+        return try {
+            val suffix = SpaceRegistry.suffixForSlot(entry.slot)
+            val limit = SpaceStatus.readLimit(ctx, suffix)
+            val frozen = LiveFreeze.isFrozen(ctx, suffix)
+            val loggedIn = SpaceStatus.readLogin(ctx, suffix)
+            val packed = RustBridge.nativeUiLauncherPickerStatus(limit, frozen, loggedIn)
+            val parts = packed.split("|", limit = 2)
+            parts[0] to parts[1]
+        } catch (t: Throwable) {
+            legacyStatusOf(ctx, entry)
+        }
+    }
+
+    /** Implementasi lama statusOf (verbatim, fase 6) — fallback bila
+     *  Rust gagal. */
+    private fun legacyStatusOf(ctx: Context, entry: SpaceRegistry.SpaceEntry): Pair<String, String> {
         val suffix = SpaceRegistry.suffixForSlot(entry.slot)
         val limit = SpaceStatus.readLimit(ctx, suffix)
         if (limit != null) {
@@ -35,8 +54,24 @@ object SpacePickerDialog {
     /** LIVE (v0.1.33): Space dianggap live bila thumbnail-nya segar
      *  (< 60 dtk, sama seperti LIVE_FRESH_SEC di Beranda) dan tidak
      *  dibekukan. Beda dengan "Aktif" (sudah login) — Space bisa Aktif
-     *  tapi tidak live bila prosesnya sudah mati / thumbnail basi. */
+     *  tapi tidak live bila prosesnya sudah mati / thumbnail basi.
+     *  Fase 6: ambang 60 dtk diputuskan Rust (ui_launcher::
+     *  picker_is_live); baca file thumbnail tetap di Kotlin. */
     fun isLive(ctx: Context, suffix: String): Boolean {
+        return try {
+            val frozen = LiveFreeze.isFrozen(ctx, suffix)
+            val f = FileStore.liveThumbFile(ctx, suffix)
+            if (!f.exists()) return false
+            val ageMs = System.currentTimeMillis() - f.lastModified()
+            RustBridge.nativeUiLauncherPickerIsLive(frozen, ageMs)
+        } catch (t: Throwable) {
+            legacyIsLive(ctx, suffix)
+        }
+    }
+
+    /** Implementasi lama isLive (verbatim, fase 6) — fallback bila
+     *  Rust gagal. */
+    private fun legacyIsLive(ctx: Context, suffix: String): Boolean {
         if (LiveFreeze.isFrozen(ctx, suffix)) return false
         val f = FileStore.liveThumbFile(ctx, suffix)
         if (!f.exists()) return false
@@ -46,8 +81,37 @@ object SpacePickerDialog {
 
     /** Saring daftar ke Space LIVE saja (di luar excludeSuffix).
      *  Bila tidak ada yang live, kembalikan daftar asal (fallback) —
-     *  dialog tidak boleh kosong. */
+     *  dialog tidak boleh kosong.
+     *  Fase 6: saringan diputuskan Rust (ui_launcher::
+     *  picker_live_only); Kotlin hanya mengemas daftar (slot|suffix
+     *  per baris, suffix live per baris) dan memetakan balik. */
     fun liveOnly(
+        ctx: Context,
+        spaces: List<SpaceRegistry.SpaceEntry>,
+        excludeSuffix: String?
+    ): List<SpaceRegistry.SpaceEntry> {
+        return try {
+            val packed = spaces.joinToString("\n") {
+                "${it.slot}|${SpaceRegistry.suffixForSlot(it.slot)}"
+            }
+            val livePacked = spaces
+                .map { SpaceRegistry.suffixForSlot(it.slot) }
+                .filter { isLive(ctx, it) }
+                .joinToString("\n")
+            val out = RustBridge.nativeUiLauncherPickerLiveOnly(
+                packed, excludeSuffix ?: "", livePacked
+            )
+            val bySlot = spaces.associateBy { it.slot }
+            out.split(",").filter { it.isNotEmpty() }
+                .mapNotNull { bySlot[it.toInt()] }
+        } catch (t: Throwable) {
+            legacyLiveOnly(ctx, spaces, excludeSuffix)
+        }
+    }
+
+    /** Implementasi lama liveOnly (verbatim, fase 6) — fallback bila
+     *  Rust gagal. */
+    private fun legacyLiveOnly(
         ctx: Context,
         spaces: List<SpaceRegistry.SpaceEntry>,
         excludeSuffix: String?
@@ -128,7 +192,13 @@ object SpacePickerDialog {
                 setTextColor(Color.parseColor("#E8ECF4"))
             })
             texts.addView(TextView(ctx).apply {
-                text = entry.url.removePrefix("https://").removePrefix("http://")
+                // Fase 6: buang skema URL diputuskan Rust
+                // (ui_launcher::display_url); fallback ekspresi lama.
+                text = try {
+                    RustBridge.nativeUiLauncherDisplayUrl(entry.url)
+                } catch (t: Throwable) {
+                    entry.url.removePrefix("https://").removePrefix("http://")
+                }
                 textSize = 12f
                 setTextColor(Color.parseColor("#8A94A6"))
             })

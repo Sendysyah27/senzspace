@@ -92,7 +92,17 @@ class FileManagerActivity : AppCompatActivity() {
 
     private fun currentDir(): File? = pathStack.lastOrNull()
 
-    private fun sortLabel(): String = when (sortMode) {
+    // Fase 6: label urut diputuskan Rust (ui_files::sort_label).
+    private fun sortLabel(): String {
+        return try {
+            RustBridge.nativeUiFilesSortLabel(sortMode)
+        } catch (t: Throwable) {
+            legacySortLabel()
+        }
+    }
+
+    /** Implementasi lama sortLabel (verbatim, fase 6). */
+    private fun legacySortLabel(): String = when (sortMode) {
         "name" -> "Nama A–Z"
         "date_asc" -> "Terlama"
         "size_desc" -> "Terbesar"
@@ -401,10 +411,28 @@ class FileManagerActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        when {
-            selected.isNotEmpty() -> clearSelection()
-            pathStack.isNotEmpty() -> goUp()
+        // Fase 6: aksi tombol kembali diputuskan Rust
+        // (ui_files::back_action) — "clear" | "up" | "back".
+        val action = try {
+            RustBridge.nativeUiFilesBackAction(
+                selected.size.toLong(), pathStack.size.toLong()
+            )
+        } catch (t: Throwable) {
+            legacyBackAction()
+        }
+        when (action) {
+            "clear" -> clearSelection()
+            "up" -> goUp()
             else -> super.onBackPressed()
+        }
+    }
+
+    /** Implementasi lama onBackPressed (verbatim, fase 6). */
+    private fun legacyBackAction(): String {
+        return when {
+            selected.isNotEmpty() -> "clear"
+            pathStack.isNotEmpty() -> "up"
+            else -> "back"
         }
     }
 
@@ -423,27 +451,51 @@ class FileManagerActivity : AppCompatActivity() {
         toolbarRow.visibility = if (inFolder) View.VISIBLE else View.GONE
         updatePasteBtn()
         backBtn.visibility = if (inFolder) View.VISIBLE else View.GONE
-        crumbBar.text = if (!inFolder) {
-            "Semua folder"
-        } else {
-            "File Manager › " + pathStack.joinToString(" › ") { it.name }
+        crumbBar.text = try {
+            // Fase 6: breadcrumb diputuskan Rust (ui_files::breadcrumb).
+            // Nama folder berbaris-baru tidak bisa dipack aman — fallback.
+            if (pathStack.any { it.name.contains("\n") }) throw IllegalStateException("nama folder berbaris-baru")
+            val packed = pathStack.joinToString("\n") { it.name }
+            RustBridge.nativeUiFilesBreadcrumb(packed)
+        } catch (t: Throwable) {
+            if (!inFolder) {
+                "Semua folder"
+            } else {
+                "File Manager › " + pathStack.joinToString(" › ") { it.name }
+            }
         }
         updateActionBar()
         if (!inFolder) renderFolders() else renderEntries(dir!!)
     }
 
     /** Tombol Tempel muncul bila clipboard berisi item dan sedang di
-     *  dalam folder (tujuan tempel). */
+     *  dalam folder (tujuan tempel).
+     *  Fase 6: keputusan diputuskan Rust (ui_files::paste_visible). */
     private fun updatePasteBtn() {
         if (!::pasteBtn.isInitialized) return
-        pasteBtn.visibility =
+        pasteBtn.visibility = try {
+            val visible = RustBridge.nativeUiFilesPasteVisible(
+                clipboard.size.toLong(), currentDir() != null
+            )
+            if (visible) View.VISIBLE else View.GONE
+        } catch (t: Throwable) {
             if (clipboard.isNotEmpty() && currentDir() != null) View.VISIBLE else View.GONE
+        }
     }
 
+    // Fase 6: baris aksi seleksi diputuskan Rust (ui_files::action_bar)
+    // — "tampil(0|1)|teks".
     private fun updateActionBar() {
-        val n = selected.size
-        actionScroll.visibility = if (n > 0) View.VISIBLE else View.GONE
-        actionCount.text = "$n dipilih"
+        try {
+            val packed = RustBridge.nativeUiFilesActionBar(selected.size.toLong())
+            val parts = packed.split("|", limit = 2)
+            actionScroll.visibility = if (parts[0] == "1") View.VISIBLE else View.GONE
+            actionCount.text = parts[1]
+        } catch (t: Throwable) {
+            val n = selected.size
+            actionScroll.visibility = if (n > 0) View.VISIBLE else View.GONE
+            actionCount.text = "$n dipilih"
+        }
     }
 
     private fun clearSelection() {
@@ -459,13 +511,29 @@ class FileManagerActivity : AppCompatActivity() {
     }
 
     /** v0.1.31: balik pilihan — yang terpilih jadi batal, yang belum
-     *  jadi terpilih (di folder yang sedang dibuka). */
+     *  jadi terpilih (di folder yang sedang dibuka).
+     *  Fase 6: himpunan hasil diputuskan Rust (ui_files::
+     *  invert_selection); nama berbaris-baru tidak bisa dipack aman. */
     private fun invertSelection() {
         val dir = currentDir() ?: return
         val all = visibleEntries(dir)
-        val old = selected.toSet()
-        selected.clear()
-        selected.addAll(all.filter { it !in old })
+        try {
+            if (all.any { it.name.contains("\n") } ||
+                selected.any { it.name.contains("\n") }
+            ) throw IllegalStateException("nama berbaris-baru")
+            val visiblePacked = all.joinToString("\n") { it.name }
+            val selectedPacked = selected.joinToString("\n") { it.name }
+            val out = RustBridge.nativeUiFilesInvertSelection(visiblePacked, selectedPacked)
+            val byName = all.associateBy { it.name }
+            selected.clear()
+            selected.addAll(
+                out.split("\n").filter { it.isNotEmpty() }.mapNotNull { byName[it] }
+            )
+        } catch (t: Throwable) {
+            val old = selected.toSet()
+            selected.clear()
+            selected.addAll(all.filter { it !in old })
+        }
         render()
     }
 
@@ -540,8 +608,31 @@ class FileManagerActivity : AppCompatActivity() {
 
     /** Entri yang terlihat: sembunyikan file titik (kecuali pengaturan
      *  "Tampilkan file tersembunyi"), saring pencarian, urut sesuai
-     *  sortMode. Dipakai render + Pilih semua + Balik pilihan. */
+     *  sortMode. Dipakai render + Pilih semua + Balik pilihan.
+     *  Fase 6: saring + urut diputuskan Rust (ui_files::visible_order)
+     *  — entri dipack "nama|is_dir|size|mtime" per baris, balik indeks
+     *  dipisah koma. Nama ber-'|' / berbaris-baru tidak bisa dipack
+     *  aman — fallback legacy. */
     private fun visibleEntries(dir: File): List<File> {
+        return try {
+            val all = FileStore.listEntries(dir)
+            if (all.any { it.name.contains('|') || it.name.contains('\n') }) {
+                throw IllegalStateException("nama tidak bisa dipack")
+            }
+            val packed = all.joinToString("\n") {
+                "${it.name}|${if (it.isDirectory) 1 else 0}|${it.length()}|${it.lastModified()}"
+            }
+            val order = RustBridge.nativeUiFilesVisibleOrder(
+                packed, showHidden, query, sortMode
+            )
+            order.split(",").filter { it.isNotEmpty() }.map { all[it.toInt()] }
+        } catch (t: Throwable) {
+            legacyVisibleEntries(dir)
+        }
+    }
+
+    /** Implementasi lama visibleEntries (verbatim, fase 6). */
+    private fun legacyVisibleEntries(dir: File): List<File> {
         val all = FileStore.listEntries(dir)
             .filter { showHidden || !it.name.startsWith(".") }
         val filtered = if (query.isBlank()) all
@@ -773,41 +864,82 @@ class FileManagerActivity : AppCompatActivity() {
     private fun showEntryMenu(anchor: View, entry: File) {
         val menu = PopupMenu(this, anchor)
         val isFolder = entry.isDirectory
-        if (!isFolder) {
-            // Lihat = pratinjau di dalam app (gambar/teks/video); untuk
-            // tipe lain viewer menampilkan tombol Buka ke app lain.
-            menu.menu.add("Lihat").setOnMenuItemClickListener { viewFile(entry); true }
-            menu.menu.add("Buka").setOnMenuItemClickListener { openFile(entry); true }
-            menu.menu.add("Bagikan").setOnMenuItemClickListener { shareFiles(listOf(entry)); true }
+        // Fase 6: isi + urutan menu diputuskan Rust (ui_files::
+        // entry_menu); Kotlin hanya memasang aksi tiap label.
+        val labels = try {
+            RustBridge.nativeUiFilesEntryMenu(isFolder, entry.extension.lowercase())
+                .split("\n")
+        } catch (t: Throwable) {
+            legacyEntryMenu(isFolder, entry.extension.lowercase())
         }
-        menu.menu.add("Pindah…").setOnMenuItemClickListener { showMoveDialog(listOf(entry)); true }
-        // v0.1.31: Potong/Salin masuk clipboard — tempel di folder
-        // tujuan lewat tombol Tempel di toolbar.
-        menu.menu.add("Potong").setOnMenuItemClickListener { cutToClipboard(listOf(entry)); true }
-        menu.menu.add("Salin").setOnMenuItemClickListener { copyToClipboard(listOf(entry)); true }
-        if (entry.extension.lowercase() == "zip") {
-            menu.menu.add("Ekstrak di sini").setOnMenuItemClickListener { unzipFile(entry); true }
-        } else {
-            menu.menu.add("Buat ZIP").setOnMenuItemClickListener { zipFiles(listOf(entry)); true }
+        for (label in labels) {
+            when (label) {
+                // Lihat = pratinjau di dalam app (gambar/teks/video); untuk
+                // tipe lain viewer menampilkan tombol Buka ke app lain.
+                "Lihat" -> menu.menu.add("Lihat").setOnMenuItemClickListener { viewFile(entry); true }
+                "Buka" -> menu.menu.add("Buka").setOnMenuItemClickListener { openFile(entry); true }
+                "Bagikan" -> menu.menu.add("Bagikan").setOnMenuItemClickListener { shareFiles(listOf(entry)); true }
+                "Pindah…" -> menu.menu.add("Pindah…").setOnMenuItemClickListener { showMoveDialog(listOf(entry)); true }
+                // v0.1.31: Potong/Salin masuk clipboard — tempel di folder
+                // tujuan lewat tombol Tempel di toolbar.
+                "Potong" -> menu.menu.add("Potong").setOnMenuItemClickListener { cutToClipboard(listOf(entry)); true }
+                "Salin" -> menu.menu.add("Salin").setOnMenuItemClickListener { copyToClipboard(listOf(entry)); true }
+                "Ekstrak di sini" -> menu.menu.add("Ekstrak di sini").setOnMenuItemClickListener { unzipFile(entry); true }
+                "Buat ZIP" -> menu.menu.add("Buat ZIP").setOnMenuItemClickListener { zipFiles(listOf(entry)); true }
+                "Ganti nama" -> menu.menu.add("Ganti nama").setOnMenuItemClickListener { showRenameDialog(entry); true }
+                "Detail" -> menu.menu.add("Detail").setOnMenuItemClickListener { showDetailsDialog(entry); true }
+                "Ekspor" -> menu.menu.add("Ekspor").setOnMenuItemClickListener { exportFiles(listOf(entry)); true }
+                "Hapus" -> menu.menu.add("Hapus").setOnMenuItemClickListener { showDeleteDialog(listOf(entry)); true }
+                else -> { /* label tak dikenal — abaikan */ }
+            }
         }
-        menu.menu.add("Ganti nama").setOnMenuItemClickListener { showRenameDialog(entry); true }
-        menu.menu.add("Detail").setOnMenuItemClickListener { showDetailsDialog(entry); true }
-        if (!isFolder) {
-            menu.menu.add("Ekspor").setOnMenuItemClickListener { exportFiles(listOf(entry)); true }
-        }
-        menu.menu.add("Hapus").setOnMenuItemClickListener { showDeleteDialog(listOf(entry)); true }
         menu.show()
+    }
+
+    /** Isi menu entri — implementasi lama (verbatim, fase 6). */
+    private fun legacyEntryMenu(isFolder: Boolean, ext: String): List<String> {
+        val items = mutableListOf<String>()
+        if (!isFolder) {
+            items.add("Lihat")
+            items.add("Buka")
+            items.add("Bagikan")
+        }
+        items.add("Pindah…")
+        items.add("Potong")
+        items.add("Salin")
+        if (ext == "zip") {
+            items.add("Ekstrak di sini")
+        } else {
+            items.add("Buat ZIP")
+        }
+        items.add("Ganti nama")
+        items.add("Detail")
+        if (!isFolder) {
+            items.add("Ekspor")
+        }
+        items.add("Hapus")
+        return items
     }
 
     private fun showSortMenu() {
         val menu = PopupMenu(this, sortBtn)
-        for ((key, label) in listOf(
-            "date_desc" to "Terbaru",
-            "date_asc" to "Terlama",
-            "name" to "Nama A–Z",
-            "size_desc" to "Terbesar",
-            "type" to "Tipe file"
-        )) {
+        // Fase 6: opsi urut diputuskan Rust (ui_files::sort_menu) —
+        // "kunci|label" per baris.
+        val options = try {
+            RustBridge.nativeUiFilesSortMenu().split("\n").map {
+                val parts = it.split("|", limit = 2)
+                parts[0] to parts[1]
+            }
+        } catch (t: Throwable) {
+            listOf(
+                "date_desc" to "Terbaru",
+                "date_asc" to "Terlama",
+                "name" to "Nama A–Z",
+                "size_desc" to "Terbesar",
+                "type" to "Tipe file"
+            )
+        }
+        for ((key, label) in options) {
             menu.menu.add(label).setOnMenuItemClickListener {
                 sortMode = key
                 getSharedPreferences(PREFS_UI, MODE_PRIVATE)
@@ -852,7 +984,13 @@ class FileManagerActivity : AppCompatActivity() {
      *  staging), lalu kembalikan path HASIL. JANGAN PERNAH kembalikan
      *  path asli folder Space. */
     private fun pickFile(file: File) {
-        if (file.length() > PICK_MAX_BYTES) {
+        // Fase 6: gerbang ukuran diputuskan Rust (ui_files::pick_size_ok).
+        val sizeOk = try {
+            RustBridge.nativeUiFilesPickSizeOk(file.length())
+        } catch (t: Throwable) {
+            file.length() <= PICK_MAX_BYTES
+        }
+        if (!sizeOk) {
             Toast.makeText(
                 this, "File lebih dari 100 MB — tidak bisa dilampirkan",
                 Toast.LENGTH_LONG
@@ -959,6 +1097,18 @@ class FileManagerActivity : AppCompatActivity() {
         } catch (_: Exception) {
             return false
         }
+        // Fase 6: penentuan top-level sensitif diputuskan Rust
+        // (ui_files::sensitive_top); kanonikalisasi tetap Kotlin.
+        return try {
+            RustBridge.nativeUiFilesSensitiveTop(root.path, canon.path)
+        } catch (t: Throwable) {
+            legacySensitiveTop(root, canon)
+        }
+    }
+
+    /** Implementasi lama isSensitiveFolder (verbatim, fase 6) —
+     *  sesudah kanonikalisasi. */
+    private fun legacySensitiveTop(root: File, canon: File): Boolean {
         val prefix = root.path + File.separator
         if (!canon.path.startsWith(prefix)) return false
         val top = canon.path.substring(prefix.length).substringBefore(File.separator)
@@ -967,11 +1117,24 @@ class FileManagerActivity : AppCompatActivity() {
 
     private fun shareFiles(files: List<File>) {
         val onlyFiles = files.filter { it.isFile }
-        if (onlyFiles.isEmpty()) {
+        // Fase 6: keputusan bagikan diputuskan Rust
+        // (ui_files::share_check) — "err_folder" | "err_log" |
+        // "ok_single" | "ok_multi".
+        val decision = try {
+            val packed = onlyFiles.joinToString("\n") {
+                "1|${if (isSensitiveFolder(it)) 1 else 0}"
+            }
+            RustBridge.nativeUiFilesShareCheck(packed)
+        } catch (t: Throwable) {
+            if (onlyFiles.isEmpty()) "err_folder"
+            else if (onlyFiles.any { isSensitiveFolder(it) }) "err_log"
+            else if (onlyFiles.size == 1) "ok_single" else "ok_multi"
+        }
+        if (decision == "err_folder") {
             Toast.makeText(this, "Folder tidak bisa dibagikan", Toast.LENGTH_SHORT).show()
             return
         }
-        if (onlyFiles.any { isSensitiveFolder(it) }) {
+        if (decision == "err_log") {
             Toast.makeText(this, "File log tidak bisa dibagikan", Toast.LENGTH_LONG).show()
             return
         }
@@ -999,8 +1162,14 @@ class FileManagerActivity : AppCompatActivity() {
     private fun showMoveDialog(entries: List<File>) {
         val dests = FileStore.FOLDERS
         val names = dests.map { it.name }.toTypedArray()
+        // Fase 6: judul dialog diputuskan Rust (ui_files::move_title).
+        val title = try {
+            RustBridge.nativeUiFilesMoveTitle(entries.size.toLong())
+        } catch (t: Throwable) {
+            "Pindah ${entries.size} item ke…"
+        }
         AlertDialog.Builder(this)
-            .setTitle("Pindah ${entries.size} item ke…")
+            .setTitle(title)
             .setItems(names) { _, which ->
                 val dest = dests[which]
                 var ok = 0
@@ -1026,7 +1195,7 @@ class FileManagerActivity : AppCompatActivity() {
         clipboardCut = false
         Toast.makeText(
             this,
-            "${entries.size} item disalin — buka folder tujuan, lalu Tempel",
+            clipboardToastText(entries.size, false),
             Toast.LENGTH_LONG
         ).show()
         updatePasteBtn()
@@ -1039,11 +1208,22 @@ class FileManagerActivity : AppCompatActivity() {
         clipboardCut = true
         Toast.makeText(
             this,
-            "${entries.size} item dipotong — buka folder tujuan, lalu Tempel",
+            clipboardToastText(entries.size, true),
             Toast.LENGTH_LONG
         ).show()
         updatePasteBtn()
         clearSelection()
+    }
+
+    /** Teks toast clipboard — Rust bila hidup (ui_files::
+     *  clipboard_toast), teks lama bila gagal. */
+    private fun clipboardToastText(count: Int, cut: Boolean): String {
+        return try {
+            RustBridge.nativeUiFilesClipboardToast(count.toLong(), cut)
+        } catch (t: Throwable) {
+            val verb = if (cut) "dipotong" else "disalin"
+            "$count item $verb — buka folder tujuan, lalu Tempel"
+        }
     }
 
     private fun copySelected() {
@@ -1228,7 +1408,17 @@ class FileManagerActivity : AppCompatActivity() {
 
     private fun exportFiles(files: List<File>) {
         val onlyFiles = files.filter { it.isFile }
-        if (onlyFiles.any { isSensitiveFolder(it) }) {
+        // Fase 6: gerbang ekspor diputuskan Rust (ui_files::
+        // export_has_sensitive).
+        val hasSensitive = try {
+            val packed = onlyFiles.joinToString("\n") {
+                "1|${if (isSensitiveFolder(it)) 1 else 0}"
+            }
+            RustBridge.nativeUiFilesExportHasSensitive(packed)
+        } catch (t: Throwable) {
+            onlyFiles.any { isSensitiveFolder(it) }
+        }
+        if (hasSensitive) {
             Toast.makeText(this, "File log tidak bisa diekspor", Toast.LENGTH_LONG).show()
             clearSelection()
             return
@@ -1252,8 +1442,14 @@ class FileManagerActivity : AppCompatActivity() {
     }
 
     private fun showDeleteDialog(entries: List<File>) {
+        // Fase 6: judul dialog diputuskan Rust (ui_files::delete_title).
+        val title = try {
+            RustBridge.nativeUiFilesDeleteTitle(entries.size.toLong())
+        } catch (t: Throwable) {
+            "Hapus ${entries.size} item?"
+        }
         AlertDialog.Builder(this)
-            .setTitle("Hapus ${entries.size} item?")
+            .setTitle(title)
             .setMessage("Dihapus permanen dari HP (folder beserta isinya).")
             .setPositiveButton("Hapus") { _, _ ->
                 var ok = 0
@@ -1303,8 +1499,14 @@ class FileManagerActivity : AppCompatActivity() {
             textSize = 16f
             setTextColor(Color.parseColor("#E8ECF4"))
         }
+        // Fase 6: judul dialog diputuskan Rust (ui_files::new_folder_title).
+        val title = try {
+            RustBridge.nativeUiFilesNewFolderTitle(dir.name)
+        } catch (t: Throwable) {
+            "Buat folder di \"${dir.name}\""
+        }
         AlertDialog.Builder(this)
-            .setTitle("Buat folder di \"${dir.name}\"")
+            .setTitle(title)
             .setView(input)
             .setPositiveButton("Buat") { _, _ ->
                 val name = input.text.toString().trim()
@@ -1321,6 +1523,43 @@ class FileManagerActivity : AppCompatActivity() {
     }
 
     private fun showDetailsDialog(entry: File) {
+        // Fase 6: isi dialog Detail diputuskan Rust (ui_files::
+        // details_text); hitungan + format tetap dihitung Kotlin.
+        val message = try {
+            val isDir = entry.isDirectory
+            val mime = if (isDir) "" else FileStore.mimeType(entry)
+            val sizeText = if (isDir) "" else FileStore.formatSize(entry.length())
+            var totalText = ""
+            var files = 0L
+            var folders = 0L
+            if (isDir) {
+                // v0.1.31: ukuran total rekursif + hitungan file/folder.
+                val total = FileStore.totalBytesRecursive(entry)
+                entry.walkTopDown().forEach {
+                    if (it.isFile) files++
+                    else if (it.isDirectory && it != entry) folders++
+                }
+                totalText = FileStore.formatSize(total)
+            }
+            val dateText = FileStore.formatDate(entry.lastModified())
+            val root = FileStore.rootDir(this)
+            val rel = try { entry.relativeTo(root).path } catch (e: Exception) { entry.absolutePath }
+            RustBridge.nativeUiFilesDetailsText(
+                entry.name, isDir, mime, sizeText, totalText,
+                files, folders, dateText, rel
+            )
+        } catch (t: Throwable) {
+            legacyDetailsText(entry)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Detail")
+            .setMessage(message)
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+
+    /** Isi dialog Detail — implementasi lama (verbatim, fase 6). */
+    private fun legacyDetailsText(entry: File): String {
         val details = StringBuilder()
         details.append("Nama: ${entry.name}\n")
         details.append("Jenis: ${if (entry.isDirectory) "Folder" else FileStore.mimeType(entry)}\n")
@@ -1342,10 +1581,6 @@ class FileManagerActivity : AppCompatActivity() {
         val root = FileStore.rootDir(this)
         val rel = try { entry.relativeTo(root).path } catch (e: Exception) { entry.absolutePath }
         details.append("Lokasi: SenzSpace/$rel")
-        AlertDialog.Builder(this)
-            .setTitle("Detail")
-            .setMessage(details.toString())
-            .setPositiveButton("Tutup", null)
-            .show()
+        return details.toString()
     }
 }

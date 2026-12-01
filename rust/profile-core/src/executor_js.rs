@@ -697,18 +697,12 @@ mod tests {
             ("prompt_attach_menu_item", prompt_attach_menu_item_js()),
             ("prompt_attach_button", prompt_attach_button_js()),
             ("prompt_check_attached", prompt_check_attached_js(&names)),
-            (
-                "prompt_fill",
-                prompt_fill_js("continue last checkpoint"),
-            ),
+            ("prompt_fill", prompt_fill_js("continue last checkpoint")),
             (
                 "prompt_fill_verify",
                 prompt_fill_verify_js("continue last checkpoint"),
             ),
-            (
-                "prompt_send",
-                prompt_send_js("continue last checkpoint"),
-            ),
+            ("prompt_send", prompt_send_js("continue last checkpoint")),
             (
                 "prompt_verify_send",
                 prompt_verify_send_js("continue last checkpoint", 2, 5),
@@ -773,10 +767,7 @@ mod tests {
                 "studio_fill_description",
                 studio_fill_js("description", "Deskripsi video."),
             ),
-            (
-                "studio_fill_date",
-                studio_fill_js("date", "12/01/2026"),
-            ),
+            ("studio_fill_date", studio_fill_js("date", "12/01/2026")),
             ("studio_fill_time", studio_fill_js("time", "09:00")),
             ("studio_dump", studio_dump_js()),
             ("studio_dashboard", studio_dashboard_js()),
@@ -797,7 +788,10 @@ mod tests {
             ),
             ("studio_wait_dialog_diag", studio_wait_dialog_diag_js()),
             ("studio_processing", studio_processing_js()),
-            ("studio_next_verify_elements", studio_next_verify_js("elements")),
+            (
+                "studio_next_verify_elements",
+                studio_next_verify_js("elements"),
+            ),
             ("studio_next_verify_checks", studio_next_verify_js("checks")),
             (
                 "studio_next_verify_visibility",

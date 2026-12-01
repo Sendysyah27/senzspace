@@ -178,22 +178,25 @@ class AddSpaceActivity : AppCompatActivity() {
         }
         cta.setOnClickListener {
             val name = nameInput.text.toString().trim()
-            if (name.isEmpty()) {
-                Toast.makeText(this, "Isi nama Space dulu", Toast.LENGTH_SHORT).show()
+            val customUrl = urlInput.text.toString().trim()
+            // Fase 6: validasi nama + URL diputuskan Rust
+            // (ui_files::add_space_validate) — "ok|url" / "err|pesan".
+            val validated: Pair<String?, String?> = try {
+                val packed = RustBridge.nativeUiFilesAddSpaceValidate(
+                    name, selectedSite, customUrl
+                )
+                val parts = packed.split("|", limit = 2)
+                if (parts[0] == "ok") parts[1] to null else null to parts[1]
+            } catch (t: Throwable) {
+                legacyValidate(name, selectedSite, customUrl)
+            }
+            val url = validated.first
+            val err = validated.second
+            if (err != null) {
+                Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            var url = selectedSite
-            if (url.isEmpty()) {
-                url = urlInput.text.toString().trim()
-                if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                    url = "https://$url"
-                }
-                if (url == "https://") {
-                    Toast.makeText(this, "Isi alamat situs dulu", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-            }
-            val entry = SpaceRegistry.add(this, name, selectedColor, url)
+            val entry = SpaceRegistry.add(this, name, selectedColor, url!!)
             if (entry == null) {
                 Toast.makeText(this, "Maksimal 10 Space", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
@@ -210,6 +213,26 @@ class AddSpaceActivity : AppCompatActivity() {
         root.addView(cta)
 
         setContentView(root)
+    }
+
+    /** Validasi nama + URL tambah Space — implementasi lama
+     *  (verbatim, fase 6) — fallback bila Rust gagal. Balik
+     *  (url, null) bila valid, (null, pesan) bila tidak. */
+    private fun legacyValidate(
+        name: String,
+        selectedSite: String,
+        customUrl: String
+    ): Pair<String?, String?> {
+        if (name.isEmpty()) return null to "Isi nama Space dulu"
+        var url = selectedSite
+        if (url.isEmpty()) {
+            url = customUrl
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                url = "https://$url"
+            }
+            if (url == "https://") return null to "Isi alamat situs dulu"
+        }
+        return url to null
     }
 
     private fun label(text: String): TextView {

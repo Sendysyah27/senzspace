@@ -533,11 +533,17 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  default 2 detik). Dibaca segar tiap tick supaya ganti pengaturan
      *  langsung terasa tanpa buka-tutup Space. */
     private fun liveIntervalMs(): Long {
-        return try {
+        // Fase 6: interval dijepit Rust (ui_nav::coerce_live_interval).
+        val raw = try {
             getSharedPreferences("senzspace_ui", MODE_PRIVATE)
-                .getLong("live_interval_ms", 2000L).coerceIn(1000L, 10000L)
+                .getLong("live_interval_ms", 2000L)
         } catch (e: Exception) {
             2000L
+        }
+        return try {
+            RustBridge.nativeUiNavCoerceInterval(raw)
+        } catch (t: Throwable) {
+            raw.coerceIn(1000L, 10000L)
         }
     }
 
@@ -589,7 +595,14 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  Dibatasi 1 tulis / 5 dtk supaya tidak membebani storage. */
     private fun writeLiveStatus() {
         val now = System.currentTimeMillis()
-        if (now - lastStatusWriteMs < 5000) return
+        // Fase 6: throttle 1 tulis / 5 dtk diputuskan Rust
+        // (ui_nav::live_status_may_write).
+        val mayWrite = try {
+            RustBridge.nativeUiNavLiveStatusMayWrite(now, lastStatusWriteMs)
+        } catch (t: Throwable) {
+            now - lastStatusWriteMs >= 5000
+        }
+        if (!mayWrite) return
         lastStatusWriteMs = now
         try {
             val f = FileStore.liveStatusFile(this, dataDirectorySuffix)
@@ -603,21 +616,30 @@ abstract class BrowserActivity : AppCompatActivity() {
         if (!::webView.isInitialized) return
         // v0.1.78: WebView sudah di-destroy (shed) — jangan draw.
         if (shedWebViewDestroyed) return
+        val now = System.currentTimeMillis()
+        // Fase 6: gerbang tangkap diputuskan Rust
+        // (ui_nav::thumb_capture_gate). Dua tahap karena aslinya
+        // lastCaptureMs dicatat SEBELUM cek ukuran WebView (tahap 1 =
+        // beku + interval, ukuran dummy valid; tahap 2 = ukuran nyata
+        // di bawah, persis aslinya).
         // v0.1.20: Live dibekukan dari Beranda (tahan lama tile →
         // Matikan Live) — thumbnail berhenti update, browser + sesi
         // tetap jalan. Satu titik cek ini menutup semua pemicu tangkap
         // (timer 2 dtk, MutationObserver, onPageFinished).
-        if (LiveFreeze.isFrozen(this, dataDirectorySuffix)) return
-        val now = System.currentTimeMillis()
-        // v0.1.68 (OPT-16): interval ADAPTIF. Saat Claude streaming
-        // (DOM bermutasi terus — lastDomMs baru — atau snapshot
-        // terakhir bilang generating), tangkapan dibatasi 1×/5 dtk,
-        // bukan ~1×/dtk: kurangi rebutan main thread tepat saat
-        // eksekutor paling butuh thread untuk polling verifikasi.
-        // Saat halaman tenang, batas lama 1 dtk tetap berlaku.
-        val streaming = lastSnapGenerating || (now - lastDomMs < 15_000L)
-        val minIntervalMs = if (streaming) 5_000L else 1_000L
-        if (now - lastCaptureMs < minIntervalMs) return
+        // v0.1.68 (OPT-16): interval ADAPTIF — saat Claude streaming
+        // (DOM bermutasi <15 dtk terakhir atau snapshot terakhir bilang
+        // generating), tangkapan dibatasi 1×/5 dtk; saat halaman tenang
+        // batas lama 1 dtk. Aturan di ui_nav::thumb_capture_gate.
+        val frozen = LiveFreeze.isFrozen(this, dataDirectorySuffix)
+        val gateOpen = try {
+            RustBridge.nativeUiNavThumbGate(
+                frozen, lastSnapGenerating, now, lastDomMs, lastCaptureMs,
+                1, 1, 1
+            )
+        } catch (t: Throwable) {
+            legacyThumbGateOpen(now)
+        }
+        if (!gateOpen) return
         lastCaptureMs = now
         try {
             val w = webView.width
@@ -5693,7 +5715,14 @@ abstract class BrowserActivity : AppCompatActivity() {
         // tidak cocok (intent nyasar / slot salah), BATALKAN — jangan
         // pernah menghapus data Space lain. Temuan HP: clear Space 8
         // ikut menghapus Space 7 (17 Nov ~15:xx).
-        if (expectedSuffix != null && expectedSuffix != dataDirectorySuffix) {
+        // Fase 6: pengaman suffix diputuskan Rust
+        // (ui_nav::clear_suffix_guard).
+        val suffixOk = try {
+            RustBridge.nativeUiNavClearGuard(expectedSuffix, dataDirectorySuffix)
+        } catch (t: Throwable) {
+            expectedSuffix == null || expectedSuffix == dataDirectorySuffix
+        }
+        if (!suffixOk) {
             android.widget.Toast.makeText(
                 this, "Batal: Space tidak cocok — data TIDAK dihapus",
                 android.widget.Toast.LENGTH_LONG
@@ -5763,22 +5792,122 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  v0.1.32: dialog kartu SpacePickerDialog — tiap baris ada chip
      *  status (Aktif / Beku / Limit / Belum login), jadi kelihatan
      *  mana Space yang aktif dan mana yang belum login. */
+    /** Gerbang beku + interval tangkapan — implementasi lama (verbatim,
+     *  fase 6). Dipakai bila Rust gagal. */
+    private fun legacyThumbGateOpen(now: Long): Boolean {
+        if (LiveFreeze.isFrozen(this, dataDirectorySuffix)) return false
+        val streaming = lastSnapGenerating || (now - lastDomMs < 15_000L)
+        val minIntervalMs = if (streaming) 5_000L else 1_000L
+        return now - lastCaptureMs >= minIntervalMs
+    }
+
+    /** Urai "only_one" / "none" / "ok|slot,slot" dari Rust — null =
+     *  hanya 1 Space; lempar bila cacat (pemanggil jatuh ke legacy). */
+    private fun parseSwitchPool(
+        plan: String,
+        spaces: List<SpaceRegistry.SpaceEntry>
+    ): List<SpaceRegistry.SpaceEntry>? {
+        return when {
+            plan == "only_one" -> null
+            plan == "none" -> emptyList()
+            plan.startsWith("ok|") -> {
+                val slots = plan.removePrefix("ok|").split(",")
+                    .map { it.toInt() }
+                val bySlot = spaces.associateBy { it.slot }
+                slots.map { slot ->
+                    bySlot[slot] ?: throw IllegalArgumentException(
+                        "switch_pool slot tak dikenal: $slot"
+                    )
+                }
+            }
+            else -> throw IllegalArgumentException("switch_pool cacat: $plan")
+        }
+    }
+
+    /** Pool Pindah Space — implementasi lama (verbatim, fase 6). */
+    private fun legacySwitchPool(
+        spaces: List<SpaceRegistry.SpaceEntry>
+    ): List<SpaceRegistry.SpaceEntry>? {
+        if (spaces.size < 2) return null
+        val active = spaces.filter {
+            SpaceStatus.readLogin(this, SpaceRegistry.suffixForSlot(it.slot))
+        }
+        val pool = if (active.size >= 2) active else spaces
+        return pool.filter {
+            SpaceRegistry.suffixForSlot(it.slot) != dataDirectorySuffix
+        }
+    }
+
+    /** Nama Content-Disposition ditolak? — Rust bila hidup
+     *  (ui_nav::download_meta_gate), ekspresi lama bila gagal. Nama
+     *  blank tidak diperiksa (aslinya lolos ke nama fallback) karena
+     *  Rust menolak nama blank sedangkan aslinya hanya menolak nama
+     *  non-blank yang tidak aman. */
+    private fun isDownloadMetaNameRejected(cdName: String): Boolean {
+        if (cdName.isBlank()) return false
+        return try {
+            !RustBridge.nativeUiNavDownloadMetaGate(cdName)
+        } catch (t: Throwable) {
+            !FileStore.isSafeFileName(cdName)
+        }
+    }
+
+    /** Gerbang unduh blob — Rust bila hidup
+     *  (ui_nav::download_blob_gate: "invalid_name" / "too_many" /
+     *  "ok"), ekspresi lama bila gagal. Nama blank dilewat sebagai ""
+     *  (aslinya lolos ke nama tebakan) karena Rust menolak nama blank
+     *  sedangkan aslinya hanya menolak nama non-blank yang tidak aman. */
+    private fun downloadBlobGate(fileName: String, count: Int): String {
+        return try {
+            RustBridge.nativeUiNavDownloadBlobGate(
+                if (fileName.isBlank()) "" else fileName, count.toLong()
+            )
+        } catch (t: Throwable) {
+            when {
+                fileName.isNotBlank() && !FileStore.isSafeFileName(fileName) -> "invalid_name"
+                count >= 50 -> "too_many"
+                else -> "ok"
+            }
+        }
+    }
+
+    /** Ukuran unduhan lolos batas 100 MB? — Rust bila hidup
+     *  (ui_nav::download_blob_size_ok), ekspresi lama bila gagal. */
+    private fun isDownloadSizeOk(bytesLen: Long): Boolean {
+        return try {
+            RustBridge.nativeUiNavDownloadBlobSizeOk(bytesLen)
+        } catch (t: Throwable) {
+            bytesLen <= 100 * 1024 * 1024
+        }
+    }
+
     private fun showSwitchSpacePicker() {
         val spaces = try {
             SpaceRegistry.load(this)
         } catch (e: Exception) {
             return
         }
-        if (spaces.size < 2) {
+        // Fase 6: pool kandidat (login dulu bila ≥2, kalau tidak semua
+        // Space, minus Space ini) diputuskan Rust (ui_nav::switch_pool)
+        // — "only_one" / "none" / "ok|slot,slot".
+        val others = try {
+            val selfSlot = spaces.firstOrNull {
+                SpaceRegistry.suffixForSlot(it.slot) == dataDirectorySuffix
+            }?.slot ?: throw IllegalStateException("slot sendiri tak dikenal")
+            val packed = spaces.joinToString("\n") { entry ->
+                val loggedIn = SpaceStatus.readLogin(
+                    this, SpaceRegistry.suffixForSlot(entry.slot)
+                )
+                "${entry.slot}|${if (loggedIn) 1 else 0}"
+            }
+            val plan = RustBridge.nativeUiNavSwitchPool(packed, selfSlot.toLong())
+            parseSwitchPool(plan, spaces)
+        } catch (t: Throwable) {
+            legacySwitchPool(spaces)
+        }
+        if (others == null) {
             android.widget.Toast.makeText(this, "Hanya 1 Space", android.widget.Toast.LENGTH_SHORT).show()
             return
-        }
-        val active = spaces.filter {
-            SpaceStatus.readLogin(this, SpaceRegistry.suffixForSlot(it.slot))
-        }
-        val pool = if (active.size >= 2) active else spaces
-        val others = pool.filter {
-            SpaceRegistry.suffixForSlot(it.slot) != dataDirectorySuffix
         }
         if (others.isEmpty()) {
             android.widget.Toast.makeText(
@@ -6241,7 +6370,10 @@ abstract class BrowserActivity : AppCompatActivity() {
             // v0.1.85 (audit CODE-01): nama dari Content-Disposition
             // (dikontrol halaman) DITOLAK bila traversal — unduhan
             // batal sebelum satu byte ditulis.
-            if (cdName.isNotBlank() && !FileStore.isSafeFileName(cdName)) {
+            // Fase 6: gerbang nama diputuskan Rust
+            // (ui_nav::download_meta_gate) — lihat
+            // isDownloadMetaNameRejected.
+            if (isDownloadMetaNameRejected(cdName)) {
                 httpMetaReceived = true
                 downloadDead = true
                 logBlobDiag("UNDUH-WEB DITOLAK: nama file tidak valid: $cdName")
@@ -6673,22 +6805,26 @@ abstract class BrowserActivity : AppCompatActivity() {
         fun onBlobData(base64: String, fileName: String, nonce: String) {
             if (!isBridgeNonceValid(nonce)) return
             if (!isBridgeOriginAllowed()) return
-            // v0.1.85 (audit CODE-01): nama dari halaman DITOLAK bila
-            // traversal — jangan decode/tulis apa pun.
-            if (fileName.isNotBlank() && !FileStore.isSafeFileName(fileName)) {
-                logBlobDiag("BLOB DITOLAK: nama file tidak valid: $fileName")
-                runOnUiThread {
-                    Toast.makeText(this@BrowserActivity, "Nama file unduhan tidak valid", android.widget.Toast.LENGTH_LONG).show()
+            // v0.1.85 (audit CODE-01/16): nama dari halaman DITOLAK
+            // bila traversal, maks 50 file per sesi — jangan
+            // decode/tulis apa pun.
+            // Fase 6: gerbang diputuskan Rust
+            // (ui_nav::download_blob_gate) — lihat downloadBlobGate.
+            when (downloadBlobGate(fileName, bridgeDownloadFileCount)) {
+                "invalid_name" -> {
+                    logBlobDiag("BLOB DITOLAK: nama file tidak valid: $fileName")
+                    runOnUiThread {
+                        Toast.makeText(this@BrowserActivity, "Nama file unduhan tidak valid", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    return
                 }
-                return
-            }
-            // v0.1.85 (audit CODE-16): maks 50 file per sesi.
-            if (bridgeDownloadFileCount >= 50) {
-                logBlobDiag("BLOB DITOLAK: terlalu banyak file unduhan (maks 50 per sesi)")
-                runOnUiThread {
-                    Toast.makeText(this@BrowserActivity, "Terlalu banyak file unduhan (maks 50 per sesi)", android.widget.Toast.LENGTH_LONG).show()
+                "too_many" -> {
+                    logBlobDiag("BLOB DITOLAK: terlalu banyak file unduhan (maks 50 per sesi)")
+                    runOnUiThread {
+                        Toast.makeText(this@BrowserActivity, "Terlalu banyak file unduhan (maks 50 per sesi)", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    return
                 }
-                return
             }
             bridgeDownloadFileCount++
             // Nama asli dari atribut download anchor (mis.
@@ -6704,7 +6840,9 @@ abstract class BrowserActivity : AppCompatActivity() {
                         base64, android.util.Base64.DEFAULT
                     )
                     // v0.1.85 (audit CODE-16): maks 100 MB per file.
-                    if (bytes.size > 100 * 1024 * 1024) {
+                    // Fase 6: batas diputuskan Rust
+                    // (ui_nav::download_blob_size_ok).
+                    if (!isDownloadSizeOk(bytes.size.toLong())) {
                         runOnUiThread {
                             Toast.makeText(this@BrowserActivity, "File unduhan melebihi 100 MB", android.widget.Toast.LENGTH_LONG).show()
                         }
@@ -7328,7 +7466,9 @@ abstract class BrowserActivity : AppCompatActivity() {
                 // v0.1.85 (audit CODE-16): maks 100 MB per file —
                 // lapis sink (pemanggil sudah memeriksa; ini jaring
                 // pengaman untuk jalur data: URL + rekam).
-                if (bytes.size > 100 * 1024 * 1024) {
+                // Fase 6: batas diputuskan Rust
+                // (ui_nav::download_blob_size_ok).
+                if (!isDownloadSizeOk(bytes.size.toLong())) {
                     if (ttsRecordManual) {
                         ttsRecordManual = false
                         ttsFallbackDeadlineMs = 0

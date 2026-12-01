@@ -156,13 +156,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Interval refresh Multi Live (Pengaturan, default 2 detik) —
-     *  dipakai Beranda dan tiap Space supaya seirama. */
+     *  dipakai Beranda dan tiap Space supaya seirama.
+     *  Fase 6: jepit 1000..10000 diputuskan Rust (ui_nav::
+     *  coerce_live_interval). */
     private fun liveIntervalMs(): Long {
-        return try {
+        val raw = try {
             getSharedPreferences(PREFS_UI, MODE_PRIVATE)
-                .getLong(KEY_INTERVAL, 2000L).coerceIn(1000L, 10000L)
+                .getLong(KEY_INTERVAL, 2000L)
         } catch (e: Exception) {
-            2000L
+            return 2000L
+        }
+        return try {
+            RustBridge.nativeUiNavCoerceInterval(raw)
+        } catch (t: Throwable) {
+            raw.coerceIn(1000L, 10000L)
         }
     }
 
@@ -176,33 +183,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun writeStatusJson(spaces: List<SpaceRegistry.SpaceEntry>) {
         val now = System.currentTimeMillis()
-        if (now - lastStatusWriteMs < 10000L && lastStatusJson != null) return
         try {
-            val sb = StringBuilder()
-            sb.append("{\"updated\":").append(now).append(",\"spaces\":[")
-            var first = true
-            for (entry in spaces) {
-                val suffix = SpaceRegistry.suffixForSlot(entry.slot)
-                val loggedIn = SpaceStatus.readLogin(this, suffix)
-                val limit = SpaceStatus.readLimit(this, suffix)
-                val frozen = LiveFreeze.isFrozen(this, suffix)
-                val thumb = FileStore.liveThumbFile(this, suffix)
-                val mod = if (thumb.exists()) thumb.lastModified() else 0L
-                val files = try { FileStore.count(this, suffix) } catch (e: Exception) { 0 }
-                if (!first) sb.append(",")
-                first = false
-                sb.append("{\"slot\":").append(entry.slot)
-                    .append(",\"name\":\"").append(jsonEscape(entry.name)).append("\"")
-                    .append(",\"suffix\":\"").append(suffix).append("\"")
-                    .append(",\"loggedIn\":").append(loggedIn)
-                    .append(",\"limit\":")
-                    .append(if (limit == null) "null" else "\"" + jsonEscape(limit) + "\"")
-                    .append(",\"liveThumbMod\":").append(mod)
-                    .append(",\"files\":").append(files).append(",\"liveFrozen\":").append(frozen).append("}")
+            // Fase 6: isi JSON dibangun Rust (ui_nav::build_status_json);
+            // gerbang tulis (throttle 10 dtk + berubah) diputuskan Rust
+            // (ui_nav::status_json_may_write).
+            val json = buildStatusJsonRust(spaces, now)
+                ?: legacyBuildStatusJson(spaces, now)
+            val mayWrite = try {
+                RustBridge.nativeUiNavStatusJsonMayWrite(
+                    now, lastStatusWriteMs, lastStatusJson, json
+                )
+            } catch (t: Throwable) {
+                legacyStatusJsonMayWrite(now, json)
             }
-            sb.append("]}")
-            val json = sb.toString()
-            if (json == lastStatusJson) return
+            if (!mayWrite) return
             lastStatusJson = json
             lastStatusWriteMs = now
             val dir = java.io.File(FileStore.rootDir(this), "_status")
@@ -213,9 +207,83 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun jsonEscape(s: String): String =
-        s.replace("\\", "\\\\").replace("\"", "\\\"")
-            .replace("\n", "\\n").replace("\r", "\\r")
+    /** Bangun JSON status via Rust — null bila nama tidak bisa dipack
+     *  aman ('|' / baris-baru) atau Rust gagal. Pack per baris:
+     *  "slot|nama|suffix|login(0/1)|limit|thumbMod|files|beku(0/1)". */
+    private fun buildStatusJsonRust(
+        spaces: List<SpaceRegistry.SpaceEntry>,
+        now: Long
+    ): String? {
+        return try {
+            if (spaces.any { it.name.contains('|') || it.name.contains('\n') }) {
+                return null
+            }
+            val packed = spaces.joinToString("\n") { entry ->
+                val suffix = SpaceRegistry.suffixForSlot(entry.slot)
+                val loggedIn = SpaceStatus.readLogin(this, suffix)
+                val limit = SpaceStatus.readLimit(this, suffix)
+                val frozen = LiveFreeze.isFrozen(this, suffix)
+                val thumb = FileStore.liveThumbFile(this, suffix)
+                val mod = if (thumb.exists()) thumb.lastModified() else 0L
+                val files = try { FileStore.count(this, suffix) } catch (e: Exception) { 0 }
+                "${entry.slot}|${entry.name}|$suffix|${if (loggedIn) 1 else 0}|" +
+                    "${limit ?: ""}|$mod|$files|${if (frozen) 1 else 0}"
+            }
+            RustBridge.nativeUiNavBuildStatusJson(packed, now)
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /** Implementasi lama writeStatusJson (verbatim, fase 6) — bangun
+     *  JSON saja; gerbang + tulis tetap di writeStatusJson. */
+    private fun legacyBuildStatusJson(
+        spaces: List<SpaceRegistry.SpaceEntry>,
+        now: Long
+    ): String {
+        val sb = StringBuilder()
+        sb.append("{\"updated\":").append(now).append(",\"spaces\":[")
+        var first = true
+        for (entry in spaces) {
+            val suffix = SpaceRegistry.suffixForSlot(entry.slot)
+            val loggedIn = SpaceStatus.readLogin(this, suffix)
+            val limit = SpaceStatus.readLimit(this, suffix)
+            val frozen = LiveFreeze.isFrozen(this, suffix)
+            val thumb = FileStore.liveThumbFile(this, suffix)
+            val mod = if (thumb.exists()) thumb.lastModified() else 0L
+            val files = try { FileStore.count(this, suffix) } catch (e: Exception) { 0 }
+            if (!first) sb.append(",")
+            first = false
+            sb.append("{\"slot\":").append(entry.slot)
+                .append(",\"name\":\"").append(jsonEscape(entry.name)).append("\"")
+                .append(",\"suffix\":\"").append(suffix).append("\"")
+                .append(",\"loggedIn\":").append(loggedIn)
+                .append(",\"limit\":")
+                .append(if (limit == null) "null" else "\"" + jsonEscape(limit) + "\"")
+                .append(",\"liveThumbMod\":").append(mod)
+                .append(",\"files\":").append(files).append(",\"liveFrozen\":").append(frozen).append("}")
+        }
+        sb.append("]}")
+        return sb.toString()
+    }
+
+    /** Gerbang tulis status JSON — implementasi lama (verbatim, fase 6):
+     *  throttle 10 dtk (bila sudah ada tulisan) + konten berubah. */
+    private fun legacyStatusJsonMayWrite(now: Long, json: String): Boolean {
+        if (now - lastStatusWriteMs < 10000L && lastStatusJson != null) return false
+        return json != lastStatusJson
+    }
+
+    // Fase 6: escape JSON minimal diputuskan Rust (ui_nav::
+    // json_escape_minimal); fallback ekspresi lama.
+    private fun jsonEscape(s: String): String {
+        return try {
+            RustBridge.nativeUiNavJsonEscape(s)
+        } catch (t: Throwable) {
+            s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r")
+        }
+    }
 
     private lateinit var spaceList: LinearLayout
     private lateinit var liveGrid: GridLayout
@@ -444,7 +512,8 @@ class MainActivity : AppCompatActivity() {
         top.addView(name)
         top.addView(status)
         val site = TextView(this).apply {
-            text = entry.url.removePrefix("https://").removePrefix("http://")
+            // Fase 6: URL tampil diputuskan Rust (ui_launcher::display_url).
+            text = displayUrl(entry.url)
             textSize = 13f
             setTextColor(Color.parseColor("#8A94A6"))
             setPadding(0, dp(8), 0, 0)
@@ -671,8 +740,7 @@ class MainActivity : AppCompatActivity() {
         inner.addView(nameRow)
 
         val sub = TextView(this).apply {
-            text = entry.url.removePrefix("https://").removePrefix("http://") +
-                " • 0 file baru"
+            text = displayUrl(entry.url) + " • 0 file baru"
             textSize = 9f
             setTextColor(Color.parseColor("#8A94A6"))
             setPadding(dp(10), dp(4), dp(10), dp(10))
@@ -734,39 +802,12 @@ class MainActivity : AppCompatActivity() {
             if (loggedIn) loggedInCount++
             val limit = SpaceStatus.readLimit(this, suffix)
             val frozen = LiveFreeze.isFrozen(this, suffix)
-            // Chip status: Limit (amber) mengalahkan Aktif — akun Claude
-            // yang kena limit 5 jam harus kelihatan tanpa buka Space-nya.
-            val statusText = when {
-                limit != null -> if (limit == "LIMIT") "Limit" else "Limit • $limit"
-                frozen -> "Beku"
-                loggedIn -> "Aktif"
-                else -> "Belum login"
+            // Fase 6: URL tampil diputuskan Rust (ui_launcher::display_url).
+            val site = try {
+                RustBridge.nativeUiLauncherDisplayUrl(entry.url)
+            } catch (t: Throwable) {
+                entry.url.removePrefix("https://").removePrefix("http://")
             }
-            if (statusText != tile.lastStatus) {
-                tile.lastStatus = statusText
-                tile.status.apply {
-                    text = statusText
-                    when {
-                        limit != null -> {
-                            setTextColor(Color.parseColor("#FBBF24"))
-                            setBackgroundResource(R.drawable.chip_bg)
-                        }
-                        frozen -> {
-                            setTextColor(Color.parseColor("#8A94A6"))
-                            setBackgroundResource(R.drawable.chip_bg)
-                        }
-                        loggedIn -> {
-                            setTextColor(Color.parseColor("#34D399"))
-                            setBackgroundResource(R.drawable.chip_live_bg)
-                        }
-                        else -> {
-                            setTextColor(Color.parseColor("#8A94A6"))
-                            setBackgroundResource(R.drawable.chip_bg)
-                        }
-                    }
-                }
-            }
-            val site = entry.url.removePrefix("https://").removePrefix("http://")
             val fileCount = try { FileStore.count(this, suffix) } catch (e: Exception) { 0 }
             val thumbFile = FileStore.liveThumbFile(this, suffix)
             val mod = if (thumbFile.exists()) thumbFile.lastModified() else 0L
@@ -821,31 +862,58 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 null
             }
-            // Proses mati: tidak ada detak 30 dtk terakhir.
-            val processAlive = liveStatus == null ||
-                (now - liveStatus.first < 30_000)
-            // Gambar basi: DOM baru berubah (<60 dtk) tapi piksel tidak
-            // berubah >2 menit — renderer beku, draw() mengulang frame
-            // lama (eneng127: banner limit 1:50 AM padahal kuota reset).
-            val pixelStale = liveStatus != null &&
-                liveStatus.second > 0 && liveStatus.third > 0 &&
-                (now - liveStatus.second < 60_000) &&
-                (now - liveStatus.third > 120_000)
-            val ageSec = if (mod > 0) (now - mod) / 1000 else -1
-            val fresh = ageSec in 0 until LIVE_FRESH_SEC && !frozen &&
-                processAlive && !pixelStale
+            // Fase 6: keputusan tile (fresh / proses hidup / status /
+            // sub) diputuskan Rust (ui_nav::tile_decision) —
+            // "fresh|process_alive|pixel_stale|status\nsub".
+            val outcome = try {
+                val decision = RustBridge.nativeUiNavTileDecision(
+                    limit, frozen, loggedIn,
+                    liveStatus != null,
+                    liveStatus?.first ?: 0L,
+                    liveStatus?.second ?: 0L,
+                    liveStatus?.third ?: 0L,
+                    now, mod, site, fileCount.toLong()
+                )
+                parseTileDecision(decision)
+            } catch (t: Throwable) {
+                legacyTileDecision(
+                    limit, frozen, loggedIn, liveStatus, now, mod, site, fileCount
+                )
+            }
+            val fresh = outcome.fresh
+            val processAlive = outcome.processAlive
+            val statusText = outcome.statusText
+            val subText = outcome.subText
+            // Chip status: Limit (amber) mengalahkan Aktif — akun Claude
+            // yang kena limit 5 jam harus kelihatan tanpa buka Space-nya.
+            if (statusText != tile.lastStatus) {
+                tile.lastStatus = statusText
+                tile.status.apply {
+                    text = statusText
+                    when {
+                        limit != null -> {
+                            setTextColor(Color.parseColor("#FBBF24"))
+                            setBackgroundResource(R.drawable.chip_bg)
+                        }
+                        frozen -> {
+                            setTextColor(Color.parseColor("#8A94A6"))
+                            setBackgroundResource(R.drawable.chip_bg)
+                        }
+                        loggedIn -> {
+                            setTextColor(Color.parseColor("#34D399"))
+                            setBackgroundResource(R.drawable.chip_live_bg)
+                        }
+                        else -> {
+                            setTextColor(Color.parseColor("#8A94A6"))
+                            setBackgroundResource(R.drawable.chip_bg)
+                        }
+                    }
+                }
+            }
             if (fresh) liveCount++
             tile.badge.visibility = if (fresh) View.VISIBLE else View.GONE
             // Thumbnail Space mati diredupkan — jangan tampil seolah live.
             tile.preview.alpha = if (!processAlive) 0.4f else 1f
-            val subText = when {
-                frozen -> "$site • live dibekukan"
-                limit != null -> "$site • limit, reset ${if (limit == "LIMIT") "segera" else limit}"
-                !processAlive -> "$site • Space tidak berjalan, tap untuk membuka"
-                pixelStale -> "$site • gambar tidak update, tap untuk membuka"
-                mod > 0 -> "$site • live ${ageText(ageSec)}"
-                else -> "$site • $fileCount file baru"
-            }
             // Teks sub hanya ditulis bila berubah — kalau tidak, tiap tick
             // 2 detik memicu layout ulang semua tile (kedip + boros).
             if (subText != tile.lastSub) {
@@ -855,20 +923,100 @@ class MainActivity : AppCompatActivity() {
         }
         // v0.1.35: subtitle jujur — dulu selalu "Semua live" walau
         // ada tile skeleton / gambar basi (temuan 19 Nov 09:43).
-        tvSubtitle.text = "${spaces.size} Space • " + when {
-            loggedInCount == 0 -> "belum ada yang live"
-            liveCount >= loggedInCount -> "Semua live"
-            else -> "$liveCount dari $loggedInCount live"
+        // Fase 6: subtitle diputuskan Rust (ui_nav::dashboard_subtitle).
+        tvSubtitle.text = try {
+            RustBridge.nativeUiNavDashboardSubtitle(
+                spaces.size.toLong(), liveCount.toLong(), loggedInCount.toLong()
+            )
+        } catch (t: Throwable) {
+            "${spaces.size} Space • " + when {
+                loggedInCount == 0 -> "belum ada yang live"
+                liveCount >= loggedInCount -> "Semua live"
+                else -> "$liveCount dari $loggedInCount live"
+            }
         }
         // Ringkasan notifikasi grup + status JSON untuk kontrol luar.
         KeepAliveService.refreshSummary(this, liveCount)
         writeStatusJson(spaces)
     }
 
-    private fun ageText(ageSec: Long): String = when {
-        ageSec < 5 -> "baru saja"
-        ageSec < 60 -> "$ageSec dtk lalu"
-        else -> "${ageSec / 60} mnt lalu"
+    /** Hasil keputusan satu tile live. */
+    private data class TileDecision(
+        val fresh: Boolean,
+        val processAlive: Boolean,
+        val statusText: String,
+        val subText: String
+    )
+
+    /** Urai "fresh|process_alive|pixel_stale|status\nsub" dari Rust —
+     *  lempar bila cacat (pemanggil jatuh ke legacy). */
+    private fun parseTileDecision(decision: String): TileDecision {
+        val head = decision.substringBefore("\n")
+        val sub = decision.substringAfter("\n")
+        val parts = head.split("|")
+        require(parts.size == 4 && decision.contains("\n")) {
+            "tile_decision cacat: $decision"
+        }
+        return TileDecision(
+            fresh = parts[0] == "1",
+            processAlive = parts[1] == "1",
+            statusText = parts[3],
+            subText = sub
+        )
+    }
+
+    /** Keputusan tile — implementasi lama (verbatim, fase 6). */
+    private fun legacyTileDecision(
+        limit: String?,
+        frozen: Boolean,
+        loggedIn: Boolean,
+        liveStatus: Triple<Long, Long, Long>?,
+        now: Long,
+        mod: Long,
+        site: String,
+        fileCount: Int
+    ): TileDecision {
+        val statusText = when {
+            limit != null -> if (limit == "LIMIT") "Limit" else "Limit • $limit"
+            frozen -> "Beku"
+            loggedIn -> "Aktif"
+            else -> "Belum login"
+        }
+        // Proses mati: tidak ada detak 30 dtk terakhir.
+        val processAlive = liveStatus == null ||
+            (now - liveStatus.first < 30_000)
+        // Gambar basi: DOM baru berubah (<60 dtk) tapi piksel tidak
+        // berubah >2 menit — renderer beku, draw() mengulang frame
+        // lama (eneng127: banner limit 1:50 AM padahal kuota reset).
+        val pixelStale = liveStatus != null &&
+            liveStatus.second > 0 && liveStatus.third > 0 &&
+            (now - liveStatus.second < 60_000) &&
+            (now - liveStatus.third > 120_000)
+        val ageSec = if (mod > 0) (now - mod) / 1000 else -1
+        val fresh = ageSec in 0 until LIVE_FRESH_SEC && !frozen &&
+            processAlive && !pixelStale
+        val subText = when {
+            frozen -> "$site • live dibekukan"
+            limit != null -> "$site • limit, reset ${if (limit == "LIMIT") "segera" else limit}"
+            !processAlive -> "$site • Space tidak berjalan, tap untuk membuka"
+            pixelStale -> "$site • gambar tidak update, tap untuk membuka"
+            mod > 0 -> "$site • live ${ageText(ageSec)}"
+            else -> "$site • $fileCount file baru"
+        }
+        return TileDecision(fresh, processAlive, statusText, subText)
+    }
+
+    // Fase 6: teks umur thumbnail diputuskan Rust (ui_nav::age_text).
+    private fun ageText(ageSec: Long): String {
+        return try {
+            RustBridge.nativeUiNavAgeText(ageSec)
+        } catch (t: Throwable) {
+            when {
+                ageSec < 5 -> "baru saja"
+                ageSec < 60 -> "$ageSec dtk lalu"
+                else -> "${ageSec / 60} mnt lalu"
+            }
+        }
     }
 
     // ---------- Opsi Space (rename / beku / split / hapus, dipakai kedua mode) ----------
@@ -927,8 +1075,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(header)
         // Detail kecil: situs + jumlah file
         root.addView(TextView(this).apply {
-            text = entry.url.removePrefix("https://").removePrefix("http://") +
-                "  •  $files file"
+            text = displayUrl(entry.url) + "  •  $files file"
             textSize = 12f
             setTextColor(Color.parseColor("#8A94A6"))
             setPadding(0, dp(8), 0, dp(8))
@@ -1101,6 +1248,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** URL tampil (buang skema) — Rust bila hidup (ui_launcher::
+     *  display_url), ekspresi lama bila gagal. */
+    private fun displayUrl(url: String): String {
+        return try {
+            RustBridge.nativeUiLauncherDisplayUrl(url)
+        } catch (t: Throwable) {
+            url.removePrefix("https://").removePrefix("http://")
+        }
+    }
+
     private fun showRenameDialog(entry: SpaceRegistry.SpaceEntry) {
         val input = EditText(this).apply {
             setText(entry.name)
@@ -1113,7 +1270,14 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("Simpan") { _, _ ->
                 val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
+                // Fase 6: nama tidak kosong diputuskan Rust
+                // (ui_nav::name_valid).
+                val valid = try {
+                    RustBridge.nativeUiNavNameValid(name)
+                } catch (t: Throwable) {
+                    name.isNotEmpty()
+                }
+                if (valid) {
                     SpaceRegistry.rename(this, entry.slot, name)
                     renderDashboard()
                 }
@@ -1171,11 +1335,18 @@ class MainActivity : AppCompatActivity() {
             val limit = SpaceStatus.readLimit(this, suffix)
             val frozen = LiveFreeze.isFrozen(this, suffix)
             view.apply {
-                text = when {
-                    limit != null -> if (limit == "LIMIT") "Limit" else "Limit • $limit"
-                    frozen -> "Beku"
-                    loggedIn -> "Aktif"
-                    else -> "Belum login"
+                // Fase 6: teks chip status diputuskan Rust
+                // (ui_nav::space_status_text) — "teks\nkode".
+                text = try {
+                    RustBridge.nativeUiNavStatusText(limit, frozen, loggedIn)
+                        .split("\n", limit = 2)[0]
+                } catch (t: Throwable) {
+                    when {
+                        limit != null -> if (limit == "LIMIT") "Limit" else "Limit • $limit"
+                        frozen -> "Beku"
+                        loggedIn -> "Aktif"
+                        else -> "Belum login"
+                    }
                 }
                 setTextColor(Color.parseColor(when {
                     limit != null -> "#FBBF24"

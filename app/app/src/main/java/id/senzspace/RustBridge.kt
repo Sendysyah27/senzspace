@@ -967,4 +967,246 @@ object RustBridge {
     /** "Generated Audio <MMMM d, yyyy - h:mma>" locale US. */
     @JvmStatic
     external fun nativeExecutorTtsDirectRecordFileName(millis: Long, tzOffsetMin: Long): String
+    // ---- Fase 6: logika/state UI (profile-core ui_nav/ui_lock/ui_files/ui_settings/ui_launcher) ----
+    // Pemakaian: panggil dari Kotlin tipis, tangkap Throwable -> fallback legacy*.
+    // Format packed di batas JNI mengikuti fungsi Rust masing-masing (lihat lib.rs).
+
+    // ui_nav: Beranda + BrowserActivity.
+
+    /** Teks status chip lengkap — "teks\nkode" (Limit/Beku/Aktif/Belum login). */
+    @JvmStatic
+    external fun nativeUiNavStatusText(limit: String?, frozen: Boolean, loggedIn: Boolean): String
+
+    /** Teks umur thumbnail — "baru saja" / "N dtk lalu" / "N mnt lalu". */
+    @JvmStatic
+    external fun nativeUiNavAgeText(ageSec: Long): String
+
+    /** Keputusan satu tile live — "fresh|process_alive|pixel_stale|status\nsub". */
+    @JvmStatic
+    external fun nativeUiNavTileDecision(limit: String?, frozen: Boolean, loggedIn: Boolean, hasLive: Boolean, liveAliveMs: Long, liveDomMs: Long, livePixelsMs: Long, nowMs: Long, thumbModMs: Long, site: String, fileCount: Long): String
+
+    /** Subtitle Beranda — "N Space • M live • K login". */
+    @JvmStatic
+    external fun nativeUiNavDashboardSubtitle(total: Long, live: Long, loggedIn: Long): String
+
+    /** Escape JSON minimal ala MainActivity (hanya \, ", \n, \r). */
+    @JvmStatic
+    external fun nativeUiNavJsonEscape(s: String): String
+
+    /** Interval live dijepit ke 1000..10000 ms (default 2000). */
+    @JvmStatic
+    external fun nativeUiNavCoerceInterval(rawMs: Long): Long
+
+    /** Boleh tulis _live/<suffix>-status.txt? (throttle 5 dtk). */
+    @JvmStatic
+    external fun nativeUiNavLiveStatusMayWrite(nowMs: Long, lastWriteMs: Long): Boolean
+
+    /** Boleh tulis status.json? (throttle 10 dtk + konten berubah). */
+    @JvmStatic
+    external fun nativeUiNavStatusJsonMayWrite(nowMs: Long, lastWriteMs: Long, lastJson: String?, newJson: String): Boolean
+
+    /** Bangun isi status.json Beranda dari Space yang dipack. */
+    @JvmStatic
+    external fun nativeUiNavBuildStatusJson(spacesPacked: String, nowMs: Long): String
+
+    /** Boleh tangkap thumbnail live? (beku / interval adaptif / ukuran WebView). */
+    @JvmStatic
+    external fun nativeUiNavThumbGate(frozen: Boolean, generating: Boolean, nowMs: Long, lastDomMs: Long, lastCaptureMs: Long, width: Long, height: Long, contentHeight: Long): Boolean
+
+    /** Pengaman clear: expected null/"" atau sama dengan actual. */
+    @JvmStatic
+    external fun nativeUiNavClearGuard(expected: String?, actual: String): Boolean
+
+    /** Pool tujuan pindah Space — slot dipisah koma (login dulu bila >=2). */
+    @JvmStatic
+    external fun nativeUiNavSwitchPool(spacesPacked: String, selfSlot: Long): String
+
+    /** Gerbang unduh blob — "ok" | "invalid_name" | "too_many". */
+    @JvmStatic
+    external fun nativeUiNavDownloadBlobGate(fileName: String, count: Long): String
+
+    /** Ukuran unduh blob <= 100 MB? */
+    @JvmStatic
+    external fun nativeUiNavDownloadBlobSizeOk(bytesLen: Long): Boolean
+
+    /** Nama dari Content-Disposition aman? */
+    @JvmStatic
+    external fun nativeUiNavDownloadMetaGate(cdName: String): Boolean
+
+    /** Nama Space tidak kosong sesudah trim Kotlin? */
+    @JvmStatic
+    external fun nativeUiNavNameValid(name: String): Boolean
+
+    // ui_lock: layar kunci PIN.
+
+    /** Judul + subjudul langkah PIN — "judul\nsubjudul". */
+    @JvmStatic
+    external fun nativeUiLockStepText(mode: String, step: Int): String
+
+    /** Titik-titik PIN — "●  ●  ○  ○". */
+    @JvmStatic
+    external fun nativeUiLockDotsText(len: Int): String
+
+    /** Satu tombol keypad — "entered_baru|complete(0|1)". */
+    @JvmStatic
+    external fun nativeUiLockKeypadStep(entered: String, key: String): String
+
+    /** Keputusan sesudah PIN lengkap — "aksi|step|error|toast". */
+    @JvmStatic
+    external fun nativeUiLockPinComplete(mode: String, step: Int, entered: String, firstPin: String, verifyOk: Boolean, failN: Int, failLockout: Boolean): String
+
+    /** Teks hitung mundur lockout — "Jeda N detik — coba lagi nanti". */
+    @JvmStatic
+    external fun nativeUiLockTickText(remainingMs: Long): String
+
+    /** Tombol biometrik tampil? (hanya verify + tersedia). */
+    @JvmStatic
+    external fun nativeUiLockBiometricVisible(mode: String, available: Boolean): Boolean
+
+    /** Biometrik auto-tampil? (verify + tersedia + tidak lockout). */
+    @JvmStatic
+    external fun nativeUiLockBiometricAuto(mode: String, available: Boolean, lockedOut: Boolean): Boolean
+
+    // ui_files: File Manager + File Viewer + tambah Space.
+
+    /** Label mode urut — "Nama"/"Terbaru"/"Terlama"/"Terbesar"/"Jenis". */
+    @JvmStatic
+    external fun nativeUiFilesSortLabel(mode: String): String
+
+    /** Menu urut — "kunci|label" per baris. */
+    @JvmStatic
+    external fun nativeUiFilesSortMenu(): String
+
+    /** Menu entri file/folder — label per baris. */
+    @JvmStatic
+    external fun nativeUiFilesEntryMenu(isFolder: Boolean, ext: String): String
+
+    /** Urutan tampil entri — indeks dipisah koma (folder dulu + sort stabil). */
+    @JvmStatic
+    external fun nativeUiFilesVisibleOrder(entriesPacked: String, showHidden: Boolean, query: String, sortMode: String): String
+
+    /** Breadcrumb — "Semua folder" / "File Manager › a › b". */
+    @JvmStatic
+    external fun nativeUiFilesBreadcrumb(namesPacked: String): String
+
+    /** Tombol tempel tampil? (clipboard berisi + di dalam folder). */
+    @JvmStatic
+    external fun nativeUiFilesPasteVisible(clipboardCount: Long, inFolder: Boolean): Boolean
+
+    /** Bilah aksi pilihan — "tampil(0|1)|teks". */
+    @JvmStatic
+    external fun nativeUiFilesActionBar(count: Long): String
+
+    /** Aksi tombol kembali — "clear" | "up" | "back". */
+    @JvmStatic
+    external fun nativeUiFilesBackAction(selected: Long, depth: Long): String
+
+    /** Balik pilihan — nama dipisah baris. */
+    @JvmStatic
+    external fun nativeUiFilesInvertSelection(visiblePacked: String, selectedPacked: String): String
+
+    /** Folder sensitif tingkat atas (_log-* / _live di root)? */
+    @JvmStatic
+    external fun nativeUiFilesSensitiveTop(root: String, file: String): Boolean
+
+    /** Cek bagikan — "err_folder" | "err_log" | "ok_single" | "ok_multi". */
+    @JvmStatic
+    external fun nativeUiFilesShareCheck(itemsPacked: String): String
+
+    /** Ada item sensitif di ekspor ZIP? */
+    @JvmStatic
+    external fun nativeUiFilesExportHasSensitive(itemsPacked: String): Boolean
+
+    /** Ukuran file <= 100 MB untuk picker? */
+    @JvmStatic
+    external fun nativeUiFilesPickSizeOk(size: Long): Boolean
+
+    /** Toast salin/potong clipboard. */
+    @JvmStatic
+    external fun nativeUiFilesClipboardToast(count: Long, cut: Boolean): String
+
+    /** Judul dialog hapus — "Hapus N item?". */
+    @JvmStatic
+    external fun nativeUiFilesDeleteTitle(count: Long): String
+
+    /** Judul dialog pindah — "Pindah N item ke…". */
+    @JvmStatic
+    external fun nativeUiFilesMoveTitle(count: Long): String
+
+    /** Judul dialog folder baru — "Buat folder di \"...\"". */
+    @JvmStatic
+    external fun nativeUiFilesNewFolderTitle(dir: String): String
+
+    /** Jenis penampil — "image" | "text" | "video" | "unsupported". */
+    @JvmStatic
+    external fun nativeUiFilesViewerKind(ext: String): String
+
+    /** Faktor sampling gambar (gandakan selagi sisi > 2048). */
+    @JvmStatic
+    external fun nativeUiFilesImageSample(maxSide: Long): Long
+
+    /** Teks terlalu besar (> 512 KB)? */
+    @JvmStatic
+    external fun nativeUiFilesTextTooBig(len: Long): Boolean
+
+    /** Pesan file teks terlalu besar. */
+    @JvmStatic
+    external fun nativeUiFilesTextBigMessage(sizeText: String): String
+
+    /** Isi dialog Detail file. */
+    @JvmStatic
+    external fun nativeUiFilesDetailsText(name: String, isDir: Boolean, mime: String, sizeText: String, totalText: String, files: Long, folders: Long, dateText: String, rel: String): String
+
+    /** Validasi tambah Space — "ok|url" | "err|pesan". */
+    @JvmStatic
+    external fun nativeUiFilesAddSpaceValidate(name: String, selectedSite: String, customUrl: String): String
+
+    // ui_settings: Pengaturan.
+
+    /** Label interval — "2 detik" / "5 detik" / "10 detik". */
+    @JvmStatic
+    external fun nativeUiSettingsIntervalLabel(ms: Long): String
+
+    /** Opsi interval dialog — "label|nilai" per baris. */
+    @JvmStatic
+    external fun nativeUiSettingsIntervalOptions(): String
+
+    /** Indeks opsi interval yang tercentang (0..2). */
+    @JvmStatic
+    external fun nativeUiSettingsIntervalChecked(currentMs: Long): Int
+
+    /** Teks baterai — "teks|warna". */
+    @JvmStatic
+    external fun nativeUiSettingsBatteryText(ignored: Boolean): String
+
+    /** Toast saklar guard. */
+    @JvmStatic
+    external fun nativeUiSettingsGuardToast(checked: Boolean): String
+
+    /** Keputusan refresh tampilan Pengaturan — "ganti_pin_tampil|guard_nyala|label_interval|teks_baterai|warna_baterai|api_nyala|hidden_nyala". */
+    @JvmStatic
+    external fun nativeUiSettingsRefreshDecision(lockEnabled: Boolean, guardEnabled: Boolean, intervalMs: Long, batteryIgnored: Boolean, apiEnabled: Boolean, showHidden: Boolean): String
+
+    // ui_launcher: peluncur + dialog pilih Space.
+
+    /** Rencana Intent peluncur — "flags|extra,extra,...". */
+    @JvmStatic
+    external fun nativeUiLauncherPlan(presentBits: Int): String
+
+    /** Status Space di dialog pilih — "teks|warna". */
+    @JvmStatic
+    external fun nativeUiLauncherPickerStatus(limit: String?, frozen: Boolean, loggedIn: Boolean): String
+
+    /** Space sedang live? (thumb <60 dtk + tidak beku). */
+    @JvmStatic
+    external fun nativeUiLauncherPickerIsLive(frozen: Boolean, thumbAgeMs: Long): Boolean
+
+    /** Slot live saja (fallback daftar penuh bila kosong) — slot dipisah koma. */
+    @JvmStatic
+    external fun nativeUiLauncherPickerLiveOnly(spacesPacked: String, excludeSuffix: String, livePacked: String): String
+
+    /** URL tampil (buang skema https:// lalu http://). */
+    @JvmStatic
+    external fun nativeUiLauncherDisplayUrl(url: String): String
+
 }
