@@ -9,6 +9,7 @@ on:
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
 
 jobs:
   build:
@@ -16,11 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust core tests
+      - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.93.1"
-      - run: cargo test --manifest-path rust/profile-core/Cargo.toml
+          targets: aarch64-linux-android, armv7-linux-androideabi
+
+      - name: Rust workspace tests
+        run: cargo test --manifest-path rust/Cargo.toml
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -39,7 +46,7 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/cmdline-tools"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;30.0.16248370"
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v3

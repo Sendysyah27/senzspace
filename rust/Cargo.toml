@@ -1,0 +1,3 @@
+[workspace]
+members = ["profile-core", "senzspace-core"]
+resolver = "2"

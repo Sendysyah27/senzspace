@@ -268,6 +268,18 @@ class MainActivity : AppCompatActivity() {
         requestedOrientation =
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         CrashLog.install(this)
+        // Fase 0 rewrite Rust: panggil jembatan JNI sekali, log saja —
+        // tanpa ubah UI/perilaku. Bila .so belum ada (build tanpa
+        // cargo-ndk), tangkap dan lanjut normal.
+        try {
+            android.util.Log.i(
+                "SenzSpace",
+                "Rust core: ${RustBridge.nativeCoreVersion()} " +
+                    "(registry=${RustBridge.nativeRegistryCount()})"
+            )
+        } catch (t: Throwable) {
+            android.util.Log.w("SenzSpace", "Rust core belum termuat: ${t.message}")
+        }
         setContentView(R.layout.activity_main)
         FileStore.ensure(this)
         // v0.1.36: nyalakan server API lokal bila

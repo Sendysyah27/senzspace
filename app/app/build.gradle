@@ -55,6 +55,16 @@ android {
         viewBinding = true
         buildConfig = true
     }
+
+    // Fase 0 rewrite Rust: .so senzspace-core (hasil task copyRustLibs)
+    // dimasukkan ke APK lewat jniLibs. Folder ini dibuat saat build
+    // bila toolchain Rust/NDK tersedia; bila tidak ada, folder kosong
+    // (tidak ada .so) dan app tetap jalan — RustBridge mencatatnya.
+    sourceSets {
+        main {
+            jniLibs.srcDirs += [file("$buildDir/rust-jnilibs")]
+        }
+    }
 }
 
 dependencies {
@@ -65,4 +75,54 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     // v0.1.71: watchdog ApiService (WorkManager periodik 15 mnt).
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+}
+
+// Fase 0 rewrite Rust: build libsenzspace_core.so via cargo-ndk
+// (arm64-v8a + armeabi-v7a, release) dari rust/senzspace-core.
+// NDK yang dipakai: ANDROID_NDK_HOME, atau
+// $ANDROID_HOME/ndk/30.0.16248370 bila env itu tidak diset.
+// Bila cargo-ndk atau NDK tidak ditemukan (mis. CI yang hanya
+// menjalankan cargo test tanpa NDK), KEDUA task dilewati diam-diam —
+// build APK tetap jalan tanpa .so; RustBridge di MainActivity
+// menangkap UnsatisfiedLinkError dan lanjut normal. JANGAN jadikan
+// task ini hard-fail sebelum CI memasang cargo-ndk + NDK.
+def cargoHome = System.getenv("CARGO_HOME")
+    ?: "${System.getProperty("user.home")}/.cargo"
+def cargoBin = file("${cargoHome}/bin/cargo").exists()
+    ? "${cargoHome}/bin/cargo" : "cargo"
+def ndkDir = System.getenv("ANDROID_NDK_HOME")
+    ?: (System.getenv("ANDROID_HOME")
+        ? "${System.getenv("ANDROID_HOME")}/ndk/30.0.16248370" : null)
+def rustToolchainReady = file("${cargoHome}/bin/cargo-ndk").exists()
+    && ndkDir != null && file(ndkDir).exists()
+    && file("${ndkDir}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang").exists()
+
+tasks.register("buildRustCore", Exec) {
+    description = "Build libsenzspace_core.so via cargo-ndk (arm64-v8a + armeabi-v7a, release)."
+    onlyIf { rustToolchainReady }
+    workingDir = file("${rootDir}/rust")
+    environment("ANDROID_NDK_HOME", ndkDir ?: "")
+    environment("PATH", "${cargoHome}/bin:${System.getenv("PATH")}")
+    commandLine(cargoBin, "ndk", "-t", "arm64-v8a", "-t", "armeabi-v7a",
+        "--platform", "24", "build", "--release")
+    doFirst {
+        logger.lifecycle("SenzSpace: cargo-ndk build senzspace-core (arm64-v8a + armeabi-v7a)...")
+    }
+}
+
+tasks.register("copyRustLibs", Copy) {
+    description = "Salin libsenzspace_core.so ke jniLibs build dir."
+    dependsOn("buildRustCore")
+    onlyIf { rustToolchainReady }
+    from("${rootDir}/rust/target/aarch64-linux-android/release/libsenzspace_core.so") {
+        into("arm64-v8a")
+    }
+    from("${rootDir}/rust/target/armv7-linux-androideabi/release/libsenzspace_core.so") {
+        into("armeabi-v7a")
+    }
+    into(file("${buildDir}/rust-jnilibs"))
+}
+
+tasks.named("preBuild") {
+    dependsOn("copyRustLibs")
 }

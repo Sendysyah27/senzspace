@@ -1590,3 +1590,21 @@ Jangan cuma diagnosa dari kodenya.
   sertifikat debug, build debug (bukan release), token (tidak
   dirotasi), ApiService self-check v0.1.85, onTrimMemory shed,
   snapshotGenerating fail-open (AK-05/P1 — belum dibangun).
+- RUST 0 (1 Des, v0.1.86 — fase 0 rewrite, ADITIF, tanpa ubah perilaku):
+  workspace Rust di rust/ (members: profile-core + senzspace-core baru).
+  senzspace-core = cdylib + rlib, depend ke profile-core, JNI via crate
+  jni 0.21. Jembatan minimal: RustBridge.nativeCoreVersion() ->
+  "senzspace-core 0.1.0", nativeRegistryCount() -> Registry::new().count()
+  (= 7, preset D2); unit test Rust untuk keduanya (cargo test
+  -p senzspace-core). Kotlin: object RustBridge (id.senzspace,
+  System.loadLibrary("senzspace_core") + external fun @JvmStatic);
+  MainActivity.onCreate memanggilnya sekali, log saja, dibungkus
+  try/catch Throwable — bila .so tidak ada, app lanjut normal.
+  Gradle: task buildRustCore (cargo-ndk arm64-v8a + armeabi-v7a,
+  release, --platform 24) + copyRustLibs ke build/rust-jnilibs,
+  sourceSets jniLibs menunjuk ke sana, preBuild dependsOn copyRustLibs.
+  Task dilewati diam-diam bila cargo-ndk/NDK tidak ada (CI hanya
+  menjalankan cargo test tanpa NDK — JANGAN jadikan hard-fail sebelum
+  CI memasang cargo-ndk + NDK). NDK dipakai 30.0.16248370.
+  Tanpa ubah perilaku: WatchdogWorker, manifest, applicationId,
+  signing, versionCode 91 / versionName 0.1.86 tidak disentuh.

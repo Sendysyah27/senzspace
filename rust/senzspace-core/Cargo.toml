@@ -1,0 +1,14 @@
+[package]
+name = "senzspace-core"
+version = "0.1.0"
+edition = "2021"
+description = "SenzSpace core (Rust): JNI bridge + Space registry rules — fase 0 rewrite"
+license = "MIT"
+
+[lib]
+name = "senzspace_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+profile-core = { path = "../profile-core" }
+jni = "0.21"
