@@ -100,7 +100,7 @@ def rustToolchainReady = file("${cargoHome}/bin/cargo-ndk").exists()
 tasks.register("buildRustCore", Exec) {
     description = "Build libsenzspace_core.so via cargo-ndk (arm64-v8a + armeabi-v7a, release)."
     onlyIf { rustToolchainReady }
-    workingDir = file("${rootDir}/rust")
+    workingDir = file("${rootDir}/../rust")
     environment("ANDROID_NDK_HOME", ndkDir ?: "")
     environment("PATH", "${cargoHome}/bin:${System.getenv("PATH")}")
     commandLine(cargoBin, "ndk", "-t", "arm64-v8a", "-t", "armeabi-v7a",
@@ -114,10 +114,10 @@ tasks.register("copyRustLibs", Copy) {
     description = "Salin libsenzspace_core.so ke jniLibs build dir."
     dependsOn("buildRustCore")
     onlyIf { rustToolchainReady }
-    from("${rootDir}/rust/target/aarch64-linux-android/release/libsenzspace_core.so") {
+    from("${rootDir}/../rust/target/aarch64-linux-android/release/libsenzspace_core.so") {
         into("arm64-v8a")
     }
-    from("${rootDir}/rust/target/armv7-linux-androideabi/release/libsenzspace_core.so") {
+    from("${rootDir}/../rust/target/armv7-linux-androideabi/release/libsenzspace_core.so") {
         into("armeabi-v7a")
     }
     into(file("${buildDir}/rust-jnilibs"))
