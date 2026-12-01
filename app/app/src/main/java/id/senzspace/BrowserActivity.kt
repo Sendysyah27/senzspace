@@ -1899,6 +1899,19 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** v0.1.40 - navigasi ke Project Claude dari dalam Space.
+     *  activity tidak tampil).
+     *  Langkah: klik tombol kiri atas (sidebar) -> klik nama Project
+     *  (by NAMA lewat sidebar — Project itu per-akun, tiap akun punya
+     *  ID project sendiri, JANGAN hardcode URL project) -> tunggu URL
+     *  /project/ (baca LIVE via JS, v0.1.70) -> diagnose composer
+     *  halaman Project langsung.
+     *  v0.1.80 (D2): cek dulu sidebar SUDAH terbuka (nama Project
+     *  sudah kelihatan) — bila ya, langsung pilih Project tanpa klik
+     *  toggle (toggle saat sidebar terbuka bisa menutupnya, dan
+     *  tombolnya sering tidak ketemu); pencarian toggle diperluas
+     *  ke button,[role="button"].
+     *  Semua jalan di background (WebView tetap mengeksekusi meski
+     */
     private fun promptProjectJs(project: String): String {
         return try {
             RustBridge.nativeExecutorPromptProject(project)
@@ -1911,19 +1924,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var want=$quoted.toLowerCase();function vis(e){if(e.offsetParent===null)return false;var r=e.getBoundingClientRect();if(r.width<=0||r.height<=0||r.bottom<=0||r.right<=0||r.top>=window.innerHeight||r.left>=window.innerWidth)return false;var cs=getComputedStyle(e);return cs.visibility!=='hidden'&&cs.display!=='none'&&parseFloat(cs.opacity)>0;}var els=[...document.querySelectorAll('a,button,[role="link"],[role="button"],[role="menuitem"],li')].filter(function(e){return vis(e);});for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim().toLowerCase();if(t===want||t==='projects'||t==='proyek'){return 'open';}}var open=['toggle sidebar','open sidebar','buka sidebar','alih sidebar','buka bilah sisi','open navigation menu','buka menu navigasi'];var bs=[...document.querySelectorAll('button,[role="button"]')].filter(function(b){return vis(b);});for(var j=0;j<open.length;j++){for(var k=0;k<bs.length;k++){var l=(bs[k].getAttribute('aria-label')||'').trim().toLowerCase();if(l===open[j]){bs[k].click();return '1';}}}for(var m=0;m<bs.length;m++){var al=(bs[m].getAttribute('aria-label')||'').toLowerCase();if(al.indexOf('sidebar')>=0||al.indexOf('bilah')>=0){bs[m].click();return '1';}}return '0';})()"""
         return js
     }
-
-     *  Langkah: klik tombol kiri atas (sidebar) -> klik nama Project
-     *  (by NAMA lewat sidebar — Project itu per-akun, tiap akun punya
-     *  ID project sendiri, JANGAN hardcode URL project) -> tunggu URL
-     *  /project/ (baca LIVE via JS, v0.1.70) -> diagnose composer
-     *  halaman Project langsung.
-     *  v0.1.80 (D2): cek dulu sidebar SUDAH terbuka (nama Project
-     *  sudah kelihatan) — bila ya, langsung pilih Project tanpa klik
-     *  toggle (toggle saat sidebar terbuka bisa menutupnya, dan
-     *  tombolnya sering tidak ketemu); pencarian toggle diperluas
-     *  ke button,[role="button"].
-     *  Semua jalan di background (WebView tetap mengeksekusi meski
-     *  activity tidak tampil). */
     private fun runPromptProject() {
         if (pendingPromptText == null) return
         val want = pendingPromptProject ?: return runPromptDiagnose(5)
@@ -2005,6 +2005,8 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 1: kolom chat (ProseMirror) ada? Balik "1|1|label,label"
+     *  = composer ada | tombol kirim ada | aria-label tombol form.
+     */
     private fun promptDiagnoseJs(): String {
         return try {
             RustBridge.nativeExecutorPromptDiagnose()
@@ -2017,8 +2019,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var c=document.querySelector('div.ProseMirror[contenteditable="true"]')||document.querySelector('div[contenteditable="true"]');var s=document.querySelector('button[aria-label="Send message"]')||document.querySelector('button[aria-label="Kirim pesan"]');var btns=[];var root=c?c.closest('form'):null;if(root){var bs=root.querySelectorAll('button');for(var i=0;i<bs.length;i++){var l=bs[i].getAttribute('aria-label');if(l)btns.push(l);}}return (c?'1':'0')+'|'+(s?'1':'0')+'|'+btns.join(',');})()"""
         return js
     }
-
-     *  = composer ada | tombol kirim ada | aria-label tombol form. */
     private fun runPromptDiagnose(triesLeft: Int) {
         if (pendingPromptText == null) return
         val js = promptDiagnoseJs()
@@ -2072,6 +2072,18 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** v0.1.70 - cari item menu "Upload from device" / "Unggah dari
+     *  DOM) menang. Callback true = diketuk (rect ketemu).
+     *  perangkat" yang TERLIHAT lalu klik; callback true = diklik.
+     *  Bila beberapa elemen cocok (induk + anak), ambil yang
+     *  TERAKHIR di urutan DOM = yang paling dalam/spesifik.
+     *  v0.1.80 - TAP BENERAN: JS hanya mengembalikan pusat rect
+     *  elemen terlihat (vis() gaya Studio: offsetParent + rect di
+     *  viewport + computed visibility/display/opacity — offsetParent
+     *  saja meloloskan elemen tersembunyi/duplikat), Kotlin mengetuk
+     *  titik itu via studioTapAt (dispatchTouchEvent DOWN+UP, pola
+     *  ttsTapAt/studioTapAt). Label exact didahulukan atas contains;
+     *  di antara yang sejenis, yang TERDALAM (paling akhir di urutan
+     */
     private fun promptAttachMenuItemJs(): String {
         return try {
             RustBridge.nativeExecutorPromptAttachMenuItem()
@@ -2084,18 +2096,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){function vis(b){if(b.offsetParent===null)return false;var r=b.getBoundingClientRect();if(r.width<=0||r.height<=0||r.bottom<=0||r.right<=0||r.top>=window.innerHeight||r.left>=window.innerWidth)return false;var cs=getComputedStyle(b);return cs.visibility!=='hidden'&&cs.display!=='none'&&parseFloat(cs.opacity)>0;}var labels=['upload from device','unggah dari perangkat'];var els=[...document.querySelectorAll('button,[role="menuitem"],[role="button"],li')].filter(function(e){return !e.disabled;});var hit=null,hitLabel='',hitExact=false;for(var i=0;i<els.length;i++){if(!vis(els[i]))continue;var t=(els[i].textContent||'').trim().toLowerCase();for(var k=0;k<labels.length;k++){var exact=(t===labels[k]);var cont=!exact&&(t.indexOf(labels[k])>=0&&t.length<60);if(exact||cont){if(!hit||exact||!hitExact){hit=els[i];hitLabel=labels[k];hitExact=exact;}}}}if(hit){var r=hit.getBoundingClientRect();return (r.left+r.width/2)+'|'+(r.top+r.height/2)+'|'+hit.tagName+'|'+hitLabel;}return '';})()"""
         return js
     }
-
-     *  perangkat" yang TERLIHAT lalu klik; callback true = diklik.
-     *  Bila beberapa elemen cocok (induk + anak), ambil yang
-     *  TERAKHIR di urutan DOM = yang paling dalam/spesifik.
-     *  v0.1.80 - TAP BENERAN: JS hanya mengembalikan pusat rect
-     *  elemen terlihat (vis() gaya Studio: offsetParent + rect di
-     *  viewport + computed visibility/display/opacity — offsetParent
-     *  saja meloloskan elemen tersembunyi/duplikat), Kotlin mengetuk
-     *  titik itu via studioTapAt (dispatchTouchEvent DOWN+UP, pola
-     *  ttsTapAt/studioTapAt). Label exact didahulukan atas contains;
-     *  di antara yang sejenis, yang TERDALAM (paling akhir di urutan
-     *  DOM) menang. Callback true = diketuk (rect ketemu). */
     private fun clickAttachMenuItem(onDone: (Boolean) -> Unit) {
         val js = promptAttachMenuItemJs()
         webView.evaluateJavascript(js) { raw ->
@@ -2116,6 +2116,14 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Ketuk tombol attach (perilaku lama), lalu tunggu ~1,5 dtk dan
+     *  attach Claude dengan andal (pelajaran v0.1.76).
+     *  coba lagi item menu — bila menu muncul, ketuk; bila tidak ada
+     *  menu (chooser langsung terbuka, seperti di chat biasa),
+     *  langsung tunggu chooser.
+     *  v0.1.80 - TAP BENERAN: JS hanya mengembalikan pusat rect
+     *  tombol attach yang terlihat (vis() gaya Studio), Kotlin
+     *  mengetuk via studioTapAt. Klik JS .click() tidak memicu menu
+     */
     private fun promptAttachButtonJs(): String {
         return try {
             RustBridge.nativeExecutorPromptAttachButton()
@@ -2128,14 +2136,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){function vis(b){if(b.offsetParent===null)return false;var r=b.getBoundingClientRect();if(r.width<=0||r.height<=0||r.bottom<=0||r.right<=0||r.top>=window.innerHeight||r.left>=window.innerWidth)return false;var cs=getComputedStyle(b);return cs.visibility!=='hidden'&&cs.display!=='none'&&parseFloat(cs.opacity)>0;}var labels=['Add files','Attach files','Upload files','Add content','Attach','Lampirkan','Tambah file','Lampirkan file','Unggah file'];for(var k=0;k<labels.length;k++){var b=document.querySelector('button[aria-label="'+labels[k]+'"]');if(b&&vis(b)){var r=b.getBoundingClientRect();return (r.left+r.width/2)+'|'+(r.top+r.height/2)+'|'+labels[k];}}var bs=document.querySelectorAll('button');for(var i=0;i<bs.length;i++){var l=bs[i].getAttribute('aria-label')||'';if(/attach|add file|upload|lampir|unggah/i.test(l)&&vis(bs[i])){var r2=bs[i].getBoundingClientRect();return (r2.left+r2.width/2)+'|'+(r2.top+r2.height/2)+'|'+l;}}return '';})()"""
         return js
     }
-
-     *  coba lagi item menu — bila menu muncul, ketuk; bila tidak ada
-     *  menu (chooser langsung terbuka, seperti di chat biasa),
-     *  langsung tunggu chooser.
-     *  v0.1.80 - TAP BENERAN: JS hanya mengembalikan pusat rect
-     *  tombol attach yang terlihat (vis() gaya Studio), Kotlin
-     *  mengetuk via studioTapAt. Klik JS .click() tidak memicu menu
-     *  attach Claude dengan andal (pelajaran v0.1.76). */
     private fun clickAttachButton() {
         val js = promptAttachButtonJs()
         writePromptStatus("running", "mencari tombol attach (${pendingPromptFiles?.size ?: 0} file)")
@@ -2203,19 +2203,7 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 3: isi teks prompt ke kolom chat (insertText).
-    private fun promptFillJs(text: String): String {
-        return try {
-            RustBridge.nativeExecutorPromptFill(text)
-        } catch (_: Throwable) {
-            legacyPromptFillJs(org.json.JSONObject.quote(text))
-        }
-    }
-
-    private fun legacyPromptFillJs(quoted: String): String {
-        val js = """(function(){var c=document.querySelector('div.ProseMirror[contenteditable="true"]')||document.querySelector('div[contenteditable="true"]');if(!c)return '0|nocomposer';var want=$quoted;var norm=function(s){return (s||'').replace(/\s+/g,' ').trim();};var cur=(c.innerText||'');if(norm(cur).length>0&&norm(cur)!==norm(want))return '0|other|'+norm(cur).replace(/\|/g,' ').slice(0,80);c.focus();if(norm(cur).length>0){try{document.execCommand('selectAll',false,null);document.execCommand('delete',false,null);}catch(e){}if(norm(c.innerText||'').length>0){c.textContent='';try{c.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'deleteContent'}));}catch(e2){}c.dispatchEvent(new Event('input',{bubbles:true}));}if(norm(c.innerText||'').length>0)return '0|clearfail|'+norm(c.innerText||'').replace(/\|/g,' ').slice(0,80);}var ok=false;try{ok=document.execCommand('insertText',false,want);}catch(e){}if(!ok||norm(c.innerText||'')!==norm(want)){c.textContent=want;try{c.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'insertText',data:want}));}catch(e2){}c.dispatchEvent(new Event('input',{bubbles:true}));try{c.dispatchEvent(new Event('change',{bubbles:true}));}catch(e3){}try{setTimeout(function(){if(norm(c.innerText||'')!==norm(want)){c.textContent=want;try{c.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'insertText',data:want}));}catch(e4){}c.dispatchEvent(new Event('input',{bubbles:true}));}},300);}catch(e5){}}return '1|filled';})()"""
-        return js
-    }
-
+     *  (isi kolom, 80 karakter pertama).
      *  v0.1.61 - KOLOM DIBERSIHKAN DULU: isi lama dibaca sebelum isi
      *  baru. Kosong -> langsung isi. Sama persis dengan teks pending
      *  (sisa percobaan sebelumnya) -> hapus dulu (select-all +
@@ -2237,7 +2225,19 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  akhir (runPromptFillVerify, 500 ms sesudah isi): innerText
      *  (normalisasi) HARUS == teks yang diminta DAN tombol Send ada
      *  dan tidak disabled — bila tidak, gagal jujur dengan bukti
-     *  (isi kolom, 80 karakter pertama). */
+     */
+    private fun promptFillJs(text: String): String {
+        return try {
+            RustBridge.nativeExecutorPromptFill(text)
+        } catch (_: Throwable) {
+            legacyPromptFillJs(org.json.JSONObject.quote(text))
+        }
+    }
+
+    private fun legacyPromptFillJs(quoted: String): String {
+        val js = """(function(){var c=document.querySelector('div.ProseMirror[contenteditable="true"]')||document.querySelector('div[contenteditable="true"]');if(!c)return '0|nocomposer';var want=$quoted;var norm=function(s){return (s||'').replace(/\s+/g,' ').trim();};var cur=(c.innerText||'');if(norm(cur).length>0&&norm(cur)!==norm(want))return '0|other|'+norm(cur).replace(/\|/g,' ').slice(0,80);c.focus();if(norm(cur).length>0){try{document.execCommand('selectAll',false,null);document.execCommand('delete',false,null);}catch(e){}if(norm(c.innerText||'').length>0){c.textContent='';try{c.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'deleteContent'}));}catch(e2){}c.dispatchEvent(new Event('input',{bubbles:true}));}if(norm(c.innerText||'').length>0)return '0|clearfail|'+norm(c.innerText||'').replace(/\|/g,' ').slice(0,80);}var ok=false;try{ok=document.execCommand('insertText',false,want);}catch(e){}if(!ok||norm(c.innerText||'')!==norm(want)){c.textContent=want;try{c.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'insertText',data:want}));}catch(e2){}c.dispatchEvent(new Event('input',{bubbles:true}));try{c.dispatchEvent(new Event('change',{bubbles:true}));}catch(e3){}try{setTimeout(function(){if(norm(c.innerText||'')!==norm(want)){c.textContent=want;try{c.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'insertText',data:want}));}catch(e4){}c.dispatchEvent(new Event('input',{bubbles:true}));}},300);}catch(e5){}}return '1|filled';})()"""
+        return js
+    }
     /** Klasifikasi hasil runPromptFill (legacy — dipakai bila Rust gagal).
      *  Verbatim cabang `when` di callback runPromptFill. */
     private fun legacyClassifyPromptFill(clean: String): Pair<String, String> {
@@ -2332,6 +2332,12 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 3b (v0.1.67, OPT-1): verifikasi akhir isi kolom
+     *  lanjut ke runPromptSend.
+     *  sesudah jeda isi-ulang 300 ms — innerText (normalisasi)
+     *  HARUS sama persis dengan teks pending DAN tombol Send ada
+     *  dan tidak disabled. Gagal -> failPrompt jujur dengan bukti
+     *  (isi kolom 80 karakter pertama / keadaan tombol), JANGAN
+     */
     private fun promptFillVerifyJs(text: String): String {
         return try {
             RustBridge.nativeExecutorPromptFillVerify(text)
@@ -2344,12 +2350,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var c=document.querySelector('div.ProseMirror[contenteditable="true"]')||document.querySelector('div[contenteditable="true"]');if(!c)return '0|nocomposer';var want=$quoted;var norm=function(s){return (s||'').replace(/\s+/g,' ').trim();};var cur=norm(c.innerText||'');if(cur!==norm(want))return '0|mismatch|'+cur.replace(/\|/g,' ').slice(0,80);var b=document.querySelector('button[aria-label="Send message"]')||document.querySelector('button[aria-label="Kirim pesan"]');if(!b)return '0|nosend';if(b.disabled)return '0|senddisabled';return '1|ok';})()"""
         return js
     }
-
-     *  sesudah jeda isi-ulang 300 ms — innerText (normalisasi)
-     *  HARUS sama persis dengan teks pending DAN tombol Send ada
-     *  dan tidak disabled. Gagal -> failPrompt jujur dengan bukti
-     *  (isi kolom 80 karakter pertama / keadaan tombol), JANGAN
-     *  lanjut ke runPromptSend. */
     private fun runPromptFillVerify() {
         val text = pendingPromptText ?: return
         val js = promptFillVerifyJs(text)
@@ -2376,19 +2376,7 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 4: klik tombol kirim. v0.1.61 - klik SAJA bukan bukti
-    private fun promptSendJs(text: String): String {
-        return try {
-            RustBridge.nativeExecutorPromptSend(text)
-        } catch (_: Throwable) {
-            legacyPromptSendJs(org.json.JSONObject.quote(text))
-        }
-    }
-
-    private fun legacyPromptSendJs(quoted: String): String {
-        val js = """(function(){var b=document.querySelector('button[aria-label="Send message"]')||document.querySelector('button[aria-label="Kirim pesan"]');if(!b){var s=document.querySelector('button[aria-label*="Stop"]')||document.querySelector('button[aria-label*="Berhenti"]');return s?'responding':'0';}if(b.disabled)return 'disabled';var body=document.body?document.body.innerText:'';var occ=body.split($quoted).length-1;var turns=document.querySelectorAll('[data-testid="user-message"]').length;b.click();return '1|'+occ+'|'+turns;})()"""
-        return js
-    }
-
+     *  lagi lolos sebagai "sent" (false positive).
      *  terkirim: sesudah klik, verifikasi lewat runPromptVerifySend
      *  (~10 dtk) sebelum menulis status "sent". Tombol kirim tidak
      *  ada karena Claude sedang menjawab (tombol berubah jadi Stop)
@@ -2401,7 +2389,19 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  runPromptVerifySend sebagai baseline; verifikasi mewajibkan
      *  angka itu BERTAMBAH, supaya teks basi di pesan Claude
      *  sendiri ("tulis 'continue last checkpoint' lagi") tidak
-     *  lagi lolos sebagai "sent" (false positive). */
+     */
+    private fun promptSendJs(text: String): String {
+        return try {
+            RustBridge.nativeExecutorPromptSend(text)
+        } catch (_: Throwable) {
+            legacyPromptSendJs(org.json.JSONObject.quote(text))
+        }
+    }
+
+    private fun legacyPromptSendJs(quoted: String): String {
+        val js = """(function(){var b=document.querySelector('button[aria-label="Send message"]')||document.querySelector('button[aria-label="Kirim pesan"]');if(!b){var s=document.querySelector('button[aria-label*="Stop"]')||document.querySelector('button[aria-label*="Berhenti"]');return s?'responding':'0';}if(b.disabled)return 'disabled';var body=document.body?document.body.innerText:'';var occ=body.split($quoted).length-1;var turns=document.querySelectorAll('[data-testid="user-message"]').length;b.click();return '1|'+occ+'|'+turns;})()"""
+        return js
+    }
     private fun runPromptSend() {
         val text = pendingPromptText ?: return
         val js = promptSendJs(text)
@@ -2433,19 +2433,7 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 4b: verifikasi kirim beneran (v0.1.61) — pesan
-    private fun promptVerifySendJs(text: String, occBefore: Int, turnsBefore: Int): String {
-        return try {
-            RustBridge.nativeExecutorPromptVerifySend(text, occBefore.toLong(), turnsBefore.toLong())
-        } catch (_: Throwable) {
-            legacyPromptVerifySendJs(org.json.JSONObject.quote(text), occBefore, turnsBefore)
-        }
-    }
-
-    private fun legacyPromptVerifySendJs(quoted: String, occBefore: Int, turnsBefore: Int): String {
-        val js = """(function(){var c=document.querySelector('div.ProseMirror[contenteditable="true"]')||document.querySelector('div[contenteditable="true"]');var empty=!c||(c.innerText||'').trim()==='';if(!empty)return '0|incomposer';var stop=!!(document.querySelector('button[aria-label*="Stop"]')||document.querySelector('button[aria-label*="Berhenti"]'));var body=document.body?document.body.innerText:'';var occ=body.split($quoted).length-1;var turns=document.querySelectorAll('[data-testid="user-message"]').length;var grew=(occ>$occBefore)||(turns>$turnsBefore);var seen=occ>0;return (grew&&(stop||seen))?'1|ok':'0|unverified';})()"""
-        return js
-    }
-
+     *  di pesan Claude sendiri) tidak lagi cukup sebagai bukti.
      *  dianggap terkirim hanya bila kolom chat sudah kosong DAN
      *  (teks tampil sebagai pesan user ATAU Claude mulai menjawab
      *  — tombol Stop ada). Poll 5x2 dtk (~10 dtk). Kolom masih berisi
@@ -2458,7 +2446,19 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  elemen user-turn HARUS lebih besar dari baseline yang
      *  ditangkap runPromptSend SEBELUM klik — teks prompt yang
      *  sudah ada di halaman (mis. frasa "continue last checkpoint"
-     *  di pesan Claude sendiri) tidak lagi cukup sebagai bukti. */
+     */
+    private fun promptVerifySendJs(text: String, occBefore: Int, turnsBefore: Int): String {
+        return try {
+            RustBridge.nativeExecutorPromptVerifySend(text, occBefore.toLong(), turnsBefore.toLong())
+        } catch (_: Throwable) {
+            legacyPromptVerifySendJs(org.json.JSONObject.quote(text), occBefore, turnsBefore)
+        }
+    }
+
+    private fun legacyPromptVerifySendJs(quoted: String, occBefore: Int, turnsBefore: Int): String {
+        val js = """(function(){var c=document.querySelector('div.ProseMirror[contenteditable="true"]')||document.querySelector('div[contenteditable="true"]');var empty=!c||(c.innerText||'').trim()==='';if(!empty)return '0|incomposer';var stop=!!(document.querySelector('button[aria-label*="Stop"]')||document.querySelector('button[aria-label*="Berhenti"]'));var body=document.body?document.body.innerText:'';var occ=body.split($quoted).length-1;var turns=document.querySelectorAll('[data-testid="user-message"]').length;var grew=(occ>$occBefore)||(turns>$turnsBefore);var seen=occ>0;return (grew&&(stop||seen))?'1|ok':'0|unverified';})()"""
+        return js
+    }
     private fun runPromptVerifySend(triesLeft: Int, occBefore: Int = 0, turnsBefore: Int = 0) {
         val text = pendingPromptText ?: return
         val js = promptVerifySendJs(text, occBefore, turnsBefore)
@@ -2582,6 +2582,19 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 1 (v0.1.41): kenali halaman AI Studio.
+     *  (SPA lambat) -> retry terus sampai watchdog habis.
+     *  Balik "ta|run|dl|model|speaker|create|taLabels|btnLabels|path|hrs":
+     *  ta = kolom isian terlihat, speaker = ada dropdown
+     *  "Speaker 1" (editor dialog TTS), create = ada tombol
+     *  "Create new dialog" (halaman utama TTS), path =
+     *  location.pathname (bukti halaman /docs), hrs = tombol Run
+     *  settings TERLIHAT (bukti halaman Playground lama).
+     *  Keputusan: editor -> Style; ada Create -> klik itu;
+     *  selain itu -> v0.1.83 (A1/A2): alur model HANYA bila hrs=1
+     *  (Playground lama terbukti); bila di /docs atau di luar
+     *  halaman TTS -> navigasi pulang ke beranda lalu diagnose
+     *  ulang; bila di generate-speech tapi kartu belum ke-render
+     */
     private fun ttsDiagnoseJs(): String {
         return try {
             RustBridge.nativeExecutorTtsDiagnose()
@@ -2594,19 +2607,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var tas=[...document.querySelectorAll('textarea,[contenteditable],input,[role="textbox"]')].filter(function(t){return t.offsetParent!==null;});var taLabels=tas.map(function(t){return (t.getAttribute('aria-label')||t.getAttribute('placeholder')||'textarea').replace(/[|,]/g,' ');});var run=0,dl=0,model='';var bs=[...document.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;});var btnLabels=[];for(var i=0;i<bs.length;i++){var l=(bs[i].getAttribute('aria-label')||'').trim();var tx=(bs[i].textContent||'').trim();if(l)btnLabels.push(l.replace(/[|,]/g,' '));else if(tx&&tx.length<40)btnLabels.push(tx.replace(/[|,]/g,' '));if(!run&&(l==='Run'||l==='Jalankan'||tx==='Run'||tx==='Jalankan'))run=1;if(!dl&&(l==='Download'||l==='Unduh'||tx==='Download'||tx==='Unduh'))dl=1;if(!model&&/gemini/i.test(tx))model=tx.replace(/[|,]/g,' ').slice(0,60);}var bodyTxt=document.body?document.body.innerText||'':'';var speaker=bodyTxt.indexOf('Speaker 1')>=0?'1':'0';var createEl=0;var cands=[...document.querySelectorAll('button,[role="button"],a,div')].filter(function(e){return e.offsetParent!==null;});for(var ci=0;ci<cands.length;ci++){var ct=(cands[ci].textContent||'').trim();if(ct==='Create new dialog'||ct==='Buat dialog baru'){createEl=1;break;}}var create=(bodyTxt.indexOf('Create new dialog')>=0||bodyTxt.indexOf('Buat dialog baru')>=0||createEl===1)?'1':'0';var hrs=0;try{var rb=document.querySelector('button[aria-label="Toggle run settings panel"]');if(rb&&rb.offsetParent!==null)hrs=1;else{for(var k=0;k<bs.length;k++){var al=(bs[k].getAttribute('aria-label')||'').toLowerCase();if(al.indexOf('run settings')>=0||al.indexOf('pengaturan run')>=0){hrs=1;break;}}}}catch(e){}return tas.length+'|'+run+'|'+dl+'|'+model+'|'+speaker+'|'+create+'|'+taLabels.join(',')+'|'+btnLabels.join(',')+'|'+location.pathname+'|'+hrs;})()"""
         return js
     }
-
-     *  Balik "ta|run|dl|model|speaker|create|taLabels|btnLabels|path|hrs":
-     *  ta = kolom isian terlihat, speaker = ada dropdown
-     *  "Speaker 1" (editor dialog TTS), create = ada tombol
-     *  "Create new dialog" (halaman utama TTS), path =
-     *  location.pathname (bukti halaman /docs), hrs = tombol Run
-     *  settings TERLIHAT (bukti halaman Playground lama).
-     *  Keputusan: editor -> Style; ada Create -> klik itu;
-     *  selain itu -> v0.1.83 (A1/A2): alur model HANYA bila hrs=1
-     *  (Playground lama terbukti); bila di /docs atau di luar
-     *  halaman TTS -> navigasi pulang ke beranda lalu diagnose
-     *  ulang; bila di generate-speech tapi kartu belum ke-render
-     *  (SPA lambat) -> retry terus sampai watchdog habis. */
     /** Keputusan runTtsDiagnose (legacy — dipakai bila Rust gagal).
      *  Verbatim cabang if di callback runTtsDiagnose (10 field
      *  dipisah `|`); ttsActiveModel disetel SEBELUM percabangan
@@ -2707,6 +2707,15 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** v0.1.41 - ALUR MODEL ASLI:
+     *  ini khusus Playground lama, bukan jalan buntu UI baru.
+     *  1) klik tombol Run settings (ikon slider, kanan atas) ->
+     *  2) klik kartu model aktif -> 3) tab Starred -> klik entri
+     *  model TTS -> 4) klik "Create new dialog" -> diagnose ulang.
+     *  Hamburger kiri ("Open navigation menu") TIDAK dipakai:
+     *  menunya tidak berisi entri TTS.
+     *  v0.1.83 (A1): HANYA dipanggil bila runTtsDiagnose sudah
+     *  membuktikan tombol Run settings TERLIHAT (hrs=1) — alur
+     */
     private fun ttsModelFlowJs(): String {
         return try {
             RustBridge.nativeExecutorTtsModelFlow()
@@ -2719,15 +2728,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var b=document.querySelector('button[aria-label="Toggle run settings panel"]');if(!b){var bs=[...document.querySelectorAll('button')];for(var i=0;i<bs.length;i++){var l=(bs[i].getAttribute('aria-label')||'').toLowerCase();if(l.indexOf('run settings')>=0||l.indexOf('pengaturan run')>=0){b=bs[i];break;}}}if(!b)return '0';b.click();return '1';})()"""
         return js
     }
-
-     *  1) klik tombol Run settings (ikon slider, kanan atas) ->
-     *  2) klik kartu model aktif -> 3) tab Starred -> klik entri
-     *  model TTS -> 4) klik "Create new dialog" -> diagnose ulang.
-     *  Hamburger kiri ("Open navigation menu") TIDAK dipakai:
-     *  menunya tidak berisi entri TTS.
-     *  v0.1.83 (A1): HANYA dipanggil bila runTtsDiagnose sudah
-     *  membuktikan tombol Run settings TERLIHAT (hrs=1) — alur
-     *  ini khusus Playground lama, bukan jalan buntu UI baru. */
     private fun runTtsModelFlow() {
         if (pendingTtsScript == null) return
         if (checkTtsWatchdog()) return
@@ -2743,6 +2743,10 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 2: klik kartu model aktif di panel Run settings.
+     *  teksnya mengandung nama/id itu.
+     *  Kartu berisi nama model (mis. "Gemini 4 Hydrogen") + id
+     *  (mis. "gemini-4-hydrogen") - klik elemen terdalam yang
+     */
     private fun ttsPickModelCardJs(model: String): String {
         return try {
             RustBridge.nativeExecutorTtsPickModelCard(model)
@@ -2755,10 +2759,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var want=$activeQuoted;var els=[...document.querySelectorAll('*')].filter(function(e){return e.offsetParent!==null&&e.children.length===0;});var best=null,bestLen=1e9;for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim();if(!t)continue;var hit=(want&&t.toLowerCase().indexOf(want.toLowerCase())>=0)||/gemini-[0-9]/i.test(t);if(hit&&t.length<bestLen){best=els[i];bestLen=t.length;}}if(!best)return '0';best.click();return best.textContent.trim().slice(0,60);})()"""
         return js
     }
-
-     *  Kartu berisi nama model (mis. "Gemini 4 Hydrogen") + id
-     *  (mis. "gemini-4-hydrogen") - klik elemen terdalam yang
-     *  teksnya mengandung nama/id itu. */
     private fun runTtsPickModelCard() {
         if (pendingTtsScript == null) return
         if (checkTtsWatchdog()) return
@@ -2775,6 +2775,8 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 3: di Model selection, tab Starred dulu, lalu klik
+     *  entri model TTS (default "Gemini 3.8 Flash Lite TTS").
+     */
     private fun ttsPickModelEntryJs(model: String): String {
         return try {
             RustBridge.nativeExecutorTtsPickModelEntry(model)
@@ -2787,8 +2789,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var want=$quoted.toLowerCase();var tabs=[...document.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;});for(var i=0;i<tabs.length;i++){var tt=(tabs[i].textContent||'').trim();if(tt==='Starred'||tt==='Berbintang'){tabs[i].click();break;}}var els=[...document.querySelectorAll('*')].filter(function(e){return e.offsetParent!==null&&e.children.length===0;});var best=null,bestLen=1e9;for(var j=0;j<els.length;j++){var t=(els[j].textContent||'').trim();if(t.toLowerCase().indexOf(want)>=0&&t.length<bestLen){best=els[j];bestLen=t.length;}}if(!best)return '0';best.click();return best.textContent.trim().slice(0,60);})()"""
         return js
     }
-
-     *  entri model TTS (default "Gemini 3.8 Flash Lite TTS"). */
     private fun runTtsPickModelEntry() {
         if (pendingTtsScript == null) return
         if (checkTtsWatchdog()) return
@@ -2809,6 +2809,15 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 4 (v0.1.81): KETUK BENERAN kartu "Create new dialog",
+     *  runTtsDownload). Maks 3 ketuk; sesudah itu fail dengan dump.
+     *  lalu diagnose ulang (editor dialog harus muncul: ada
+     *  "Speaker 1" + kolom). Klik JS .click() TIDAK menavigasi kartu
+     *  ini (kelas yang sama dengan attach prompt v0.1.80 — tap ADB
+     *  manual 24 Nov membuktikan tap beneran yang membuka dialog).
+     *  JS hanya mengembalikan pusat rect elemen TERLIHAT (vis() gaya
+     *  Studio); Kotlin mengetuk via ttsTapAt yang sudah ada
+     *  (dispatchTouchEvent DOWN+UP 120 ms, kali webView.scale seperti
+     */
     private fun ttsCreateDialogJs(): String {
         return try {
             RustBridge.nativeExecutorTtsCreateDialog()
@@ -2821,15 +2830,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var vis=function(e){var r=e.getBoundingClientRect();if(e.offsetParent===null)return false;if(r.width<=0||r.height<=0)return false;if(r.bottom<0||r.top>window.innerHeight||r.right<0||r.left>window.innerWidth)return false;var cs=getComputedStyle(e);return cs.visibility!=='hidden'&&cs.display!=='none'&&parseFloat(cs.opacity||'1')>0;};var els=[...document.querySelectorAll('button,[role="button"],a,div')].filter(vis);var best=null,bestDepth=-1;for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim();if(t==='Create new dialog'||t==='Buat dialog baru'){var d=0;var p=els[i];while(p){d++;p=p.parentElement;}if(d>bestDepth){best=els[i];bestDepth=d;}}}if(best){var r=best.getBoundingClientRect();return (r.left+r.width/2)+'|'+(r.top+r.height/2)+'|'+(best.textContent||'').trim().slice(0,40);}var els2=els.filter(function(e){var t=(e.textContent||'').trim();return t.length<60&&(t.toLowerCase().indexOf('create new dialog')>=0||t.toLowerCase().indexOf('buat dialog baru')>=0);});if(els2.length===0)return '0';var b2=els2[els2.length-1];var r2=b2.getBoundingClientRect();return (r2.left+r2.width/2)+'|'+(r2.top+r2.height/2)+'|'+(b2.textContent||'').trim().slice(0,40);})()"""
         return js
     }
-
-     *  lalu diagnose ulang (editor dialog harus muncul: ada
-     *  "Speaker 1" + kolom). Klik JS .click() TIDAK menavigasi kartu
-     *  ini (kelas yang sama dengan attach prompt v0.1.80 — tap ADB
-     *  manual 24 Nov membuktikan tap beneran yang membuka dialog).
-     *  JS hanya mengembalikan pusat rect elemen TERLIHAT (vis() gaya
-     *  Studio); Kotlin mengetuk via ttsTapAt yang sudah ada
-     *  (dispatchTouchEvent DOWN+UP 120 ms, kali webView.scale seperti
-     *  runTtsDownload). Maks 3 ketuk; sesudah itu fail dengan dump. */
     private fun runTtsCreateDialog() {
         if (pendingTtsScript == null) return
         if (checkTtsWatchdog()) return
@@ -2857,6 +2857,11 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** v0.1.41 - dump inventaris halaman ke status (diagnostik):
+     *  bukan tebakan.
+     *  semua elemen isian (tag + type + label + terlihat/tidak) +
+     *  semua tombol + URL. Dipakai saat kolom isian tetap tidak
+     *  ketemu, supaya perbaikan berikut pakai selektor sebenarnya,
+     */
     private fun ttsDumpInventoryJs(): String {
         return try {
             RustBridge.nativeExecutorTtsDumpInventory()
@@ -2869,11 +2874,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var out=[];var els=[...document.querySelectorAll('textarea,[contenteditable],input,[role="textbox"]')];for(var i=0;i<els.length;i++){var e=els[i];out.push(e.tagName+'|'+(e.getAttribute('type')||'')+'|'+(e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('role')||'')+'|'+(e.offsetParent!==null?'vis':'hid'));}var btns=[];var bs=[...document.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;});for(var j=0;j<bs.length;j++){var l=(bs[j].getAttribute('aria-label')||'').trim();var tx=(bs[j].textContent||'').trim();if(l)btns.push(l);else if(tx&&tx.length<40)btns.push(tx);}return out.join(';')+' ##TOMBOL## '+btns.join(',')+' ##URL## '+location.href;})()"""
         return js
     }
-
-     *  semua elemen isian (tag + type + label + terlihat/tidak) +
-     *  semua tombol + URL. Dipakai saat kolom isian tetap tidak
-     *  ketemu, supaya perbaikan berikut pakai selektor sebenarnya,
-     *  bukan tebakan. */
     private fun runTtsDumpInventory(prefix: String) {
         val js = ttsDumpInventoryJs()
         webView.evaluateJavascript(js) { raw ->
@@ -3029,6 +3029,14 @@ abstract class BrowserActivity : AppCompatActivity() {
 
 
     /** Tunggu kolom Style muncul, isi, lalu VERIFIKASI baca-balik.
+     *  tidak sampai (dump v0.1.44: len=0 sesudah dua cara).
+     *  v0.1.44: percobaan 1 = isi lewat JS (ttsFillJs, kini dengan
+     *  InputEvent ber-data + setter dipaksa untuk voice); percobaan 2
+     *  = KETIK BENERAN lewat jalur IME (InputConnection.commitText)
+     *  — event input-nya trusted seperti ketikan pengguna.
+     *  v0.1.45: percobaan 3 = KETIK LEWAT TOMBOL KEYBOARD
+     *  (dispatchKeyEvent per karakter, tanpa IME) — commitText
+     */
     private fun ttsStyleFieldFindJs(): String {
         return try {
             RustBridge.nativeExecutorTtsStyleFieldFind()
@@ -3041,14 +3049,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val findJs = """(function(){var tas=[...document.querySelectorAll('textarea,[contenteditable],input,[role="textbox"]')].filter(function(t){return t.offsetParent!==null;});for(var i=0;i<tas.length;i++){var p=(tas[i].getAttribute('placeholder')||'').toLowerCase();if(p.indexOf('describe the voice style')>=0||p.indexOf('gaya suara')>=0)return '1';}return '0';})()"""
         return findJs
     }
-
-     *  v0.1.44: percobaan 1 = isi lewat JS (ttsFillJs, kini dengan
-     *  InputEvent ber-data + setter dipaksa untuk voice); percobaan 2
-     *  = KETIK BENERAN lewat jalur IME (InputConnection.commitText)
-     *  — event input-nya trusted seperti ketikan pengguna.
-     *  v0.1.45: percobaan 3 = KETIK LEWAT TOMBOL KEYBOARD
-     *  (dispatchKeyEvent per karakter, tanpa IME) — commitText
-     *  tidak sampai (dump v0.1.44: len=0 sesudah dua cara). */
     private fun waitTtsStyleField(triesLeft: Int, voice: String, probe: String, attempt: Int) {
         val findJs = ttsStyleFieldFindJs()
         webView.evaluateJavascript(findJs) { raw ->
@@ -3370,6 +3370,11 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Gagal total isi Style: dump anatomi kolom + probe satu-tugas
+     *  eq=false berarti setter dicegat langsung.
+     *  ke detail gagal (bukti). Probe: set nilai 'PROBE123' via
+     *  setter lalu baca balik DALAM JS call yang sama — eq=true
+     *  berarti setter jalan dan nilai dihapus framework secara async;
+     */
     private fun ttsDumpStyleJs(): String {
         return try {
             RustBridge.nativeExecutorTtsDumpStyle()
@@ -3382,11 +3387,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var tas=[...document.querySelectorAll('textarea,[contenteditable],input,[role="textbox"]')].filter(function(t){return t.offsetParent!==null;});var out=[];var ae=document.activeElement;out.push('active='+(ae?(ae.tagName+'|'+((ae.getAttribute('placeholder')||'').slice(0,30))):'none'));for(var i=0;i<tas.length&&i<8;i++){var t=tas[i];var ph=(t.getAttribute('placeholder')||'').slice(0,40);var al=(t.getAttribute('aria-label')||'').slice(0,40);var v=(t.value||t.textContent||'');out.push(t.tagName+'|ph='+ph+'|al='+al+'|len='+v.length+'|hasProbe='+(v.indexOf('Very bright')>=0)+'|dis='+t.disabled+'|ro='+t.readOnly);}var st=null;for(var j=0;j<tas.length;j++){var p=(tas[j].getAttribute('placeholder')||'').toLowerCase();if(p.indexOf('describe the voice style')>=0){st=tas[j];break;}}if(st){var setter=null;try{setter=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;}catch(e){}try{if(setter){setter.call(st,'PROBE123');}else{st.value='PROBE123';}}catch(e2){}var back=(st.value||st.textContent||'');out.push('probe=set8-read'+back.length+'|eq='+(back==='PROBE123'));try{if(setter){setter.call(st,'');}else{st.value='';}}catch(e3){}}else{out.push('probe=no-field');}return out.join(' ;; ');})()"""
         return js
     }
-
-     *  ke detail gagal (bukti). Probe: set nilai 'PROBE123' via
-     *  setter lalu baca balik DALAM JS call yang sama — eq=true
-     *  berarti setter jalan dan nilai dihapus framework secara async;
-     *  eq=false berarti setter dicegat langsung. */
     private fun runTtsDumpStyle() {
         val js = ttsDumpStyleJs()
         webView.evaluateJavascript(js) { raw ->
@@ -3593,6 +3593,14 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 6: tunggu VO SELESAI digenerate (10 mnt) — v0.1.43.
+     *  siap diputar).
+     *  Pelajaran 20 Nov 14:13: picu lama (tombol Download ADA atau
+     *  <audio> ADA) menembak terlalu cepat — audio 1:25 baru selesai
+     *  ~2 mnt, tapi eksekutor sudah klik unduh di +30 dtk (tombol
+     *  dialog LAMA / belum siap) dan klik itu tidak memicu blob sama
+     *  sekali. Sekarang syaratnya KETAT: ada tombol Download DAN ada
+     *  <audio> dengan readyState 4 + duration > 0 (audio benar-benar
+     */
     private fun ttsDoneJs(): String {
         return try {
             RustBridge.nativeExecutorTtsDone()
@@ -3605,14 +3613,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var dl=0,ready=0;var bs=[...document.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;});for(var i=0;i<bs.length;i++){var l=(bs[i].getAttribute('aria-label')||'').trim();var tx=(bs[i].textContent||'').trim();if(l==='Download'||l==='Unduh'||tx==='Download'||tx==='Unduh'){dl=1;break;}}var aus=document.querySelectorAll('audio');for(var j=0;j<aus.length;j++){var a=aus[j];if((a.src||a.querySelector('source'))&&a.readyState===4&&a.duration>0){ready=1;break;}}return dl+'|'+ready;})()"""
         return js
     }
-
-     *  Pelajaran 20 Nov 14:13: picu lama (tombol Download ADA atau
-     *  <audio> ADA) menembak terlalu cepat — audio 1:25 baru selesai
-     *  ~2 mnt, tapi eksekutor sudah klik unduh di +30 dtk (tombol
-     *  dialog LAMA / belum siap) dan klik itu tidak memicu blob sama
-     *  sekali. Sekarang syaratnya KETAT: ada tombol Download DAN ada
-     *  <audio> dengan readyState 4 + duration > 0 (audio benar-benar
-     *  siap diputar). */
     /** Keputusan waitTtsDone (legacy — dipakai bila Rust gagal).
      *  Verbatim cabang if di callback waitTtsDone (`dl|ready`). */
     private fun legacyWaitTtsDoneDecision(clean: String, triesLeft: Int): String {
@@ -4512,6 +4512,9 @@ abstract class BrowserActivity : AppCompatActivity() {
 
 
     /** Gagal jujur dengan bukti (v0.1.62): 300 karakter pertama teks
+     *  extra (v0.1.66) ditempel sesudah prefix bila tidak kosong.
+     *  halaman + dump kontrol — pola runStudioWaitDialog. Param
+     */
     private fun studioEvidenceDiagJs(): String {
         return try {
             RustBridge.nativeExecutorStudioEvidenceDiag()
@@ -4524,9 +4527,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val diagJs = """(function(){var t=(document.body?document.body.innerText:'')||'';return t.replace(/\s+/g,' ').trim().slice(0,300);})()"""
         return diagJs
     }
-
-     *  halaman + dump kontrol — pola runStudioWaitDialog. Param
-     *  extra (v0.1.66) ditempel sesudah prefix bila tidak kosong. */
     private fun failStudioWithEvidence(prefix: String, extra: String = "") {
         val diagJs = studioEvidenceDiagJs()
         webView.evaluateJavascript(diagJs) { rawDiag ->
@@ -4723,6 +4723,10 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Buka halaman Content (SPA — klik nav, bukan loadUrl penuh).
+     *  "Konten". Verifikasi: pathname mengandung /videos.
+     *  Jalur pertama: klik link a[href*="/videos"] (paling andal —
+     *  nav Studio pakai anchor). Jalur kedua: label nav "Content" /
+     */
     private fun studioGoContentVerifyJs(): String {
         return try {
             RustBridge.nativeExecutorStudioGoContentVerify()
@@ -4748,10 +4752,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val hrefJs = """(function(){var as=[...document.querySelectorAll('a[href*="/videos"]')].filter(function(a){return a.offsetParent!==null;});if(as.length>0){as[0].click();return '1';}return '0';})()"""
         return hrefJs
     }
-
-     *  Jalur pertama: klik link a[href*="/videos"] (paling andal —
-     *  nav Studio pakai anchor). Jalur kedua: label nav "Content" /
-     *  "Konten". Verifikasi: pathname mengandung /videos. */
     private fun runStudioGoContent(onOk: () -> Unit) {
         if (pendingStudioAction == null) return
         if (currentUrl.contains("/videos")) {
@@ -4852,6 +4852,11 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 1 upload: diagnose halaman Studio. Gagal jujur bila
+     *  verifikasi akhir) + bahasa UI halaman (format tanggal).
+     *  belum login (halaman sign-in Google) atau tombol Create tidak
+     *  ketemu sesudah 5x2 dtk (bawa dump kontrol). Sambil jalan,
+     *  tangkap channel id dari URL dasbor (dipakai URL Content saat
+     */
     private fun studioCreateMenuOpenJs(): String {
         return try {
             RustBridge.nativeExecutorStudioCreateMenuOpen()
@@ -4877,11 +4882,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var bs=[...document.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;});var create=0;for(var i=0;i<bs.length;i++){var l=(bs[i].getAttribute('aria-label')||'').trim().toLowerCase();var tx=(bs[i].textContent||'').trim().toLowerCase();if(l==='create'||l==='buat'||tx==='create'||tx==='buat'){create=1;break;}}var t=document.body?document.body.innerText||'':'';var signedin=t.indexOf('Sign in to continue to YouTube')<0&&t.indexOf('Login untuk melanjutkan ke YouTube')<0;var id=(t.indexOf('Dasbor channel')>=0||t.indexOf('Konten channel')>=0||t.indexOf('Jadwalkan')>=0)?'id':'en';return create+'|'+(signedin?'1':'0')+'|'+id;})()"""
         return js
     }
-
-     *  belum login (halaman sign-in Google) atau tombol Create tidak
-     *  ketemu sesudah 5x2 dtk (bawa dump kontrol). Sambil jalan,
-     *  tangkap channel id dari URL dasbor (dipakai URL Content saat
-     *  verifikasi akhir) + bahasa UI halaman (format tanggal). */
     /** Keputusan runStudioUploadDiagnose (legacy — dipakai bila Rust
      *  gagal). Verbatim cabang if di callback runStudioUploadDiagnose
      *  (format `"create|signedin|lang"`); studioUiLang disetel
@@ -4959,6 +4959,10 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 2 upload: klik "Upload videos" di menu Create. Tanpa
+     *  Verifikasi: menu ketutup (item "Upload videos" hilang).
+     *  tap ulang (klik ganda membuka chooser 2x — file _inbox sudah
+     *  terpakai, chooser kedua jatuh ke pemilih file di layar).
+     */
     private fun studioUploadMenuGoneJs(): String {
         return try {
             RustBridge.nativeExecutorStudioUploadMenuGone()
@@ -4971,10 +4975,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val verifyJs = """(function(){var els=[...document.querySelectorAll('button,a,[role="menuitem"]')].filter(function(e){return e.offsetParent!==null;});for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim().toLowerCase();if(t==='upload videos'||t==='upload video'||t==='unggah video')return '0';}return '1';})()"""
         return verifyJs
     }
-
-     *  tap ulang (klik ganda membuka chooser 2x — file _inbox sudah
-     *  terpakai, chooser kedua jatuh ke pemilih file di layar).
-     *  Verifikasi: menu ketutup (item "Upload videos" hilang). */
     private fun runStudioClickUploadMenu() {
         if (pendingStudioAction == null) return
         val labels = org.json.JSONArray(listOf("upload videos", "upload video", "unggah video")).toString()
@@ -5046,6 +5046,31 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 3 upload (v0.1.61, diubah v0.1.63): tunggu dialog
+     *  chooser tidak pernah tersaji, gagal jujur dengan bukti.
+     *  upload kebuka + file benar tersaji ke chooser (flag
+     *  studioChooserServed dari cabang onShowFileChooser). Dialog
+     *  diterima bila ada kolom judul ATAU heading "Upload videos" /
+     *  "Unggah video" di dalam dialog; nama file yang dipilih dicek
+     *  kemunculannya di teks halaman DAN di nilai kolom isian
+     *  (judul terisi nama file sesudah dipilih — nilai input tidak
+     *  masuk innerText). Poll 30x1 dtk. Bila dialog tidak kebuka,
+     *  detail gagal membawa bukti: 300 karakter pertama teks
+     *  halaman + label tombol + ada/tidaknya dialog, file-input,
+     *  dan flag chooser — supaya penyebabnya bisa dibaca tanpa
+     *  menebak. v0.1.63: dialog kebuka TANPA flag chooser BUKAN
+     *  lagi gagal langsung — klik menu "Upload videos" membuka
+     *  dialog TANPA memicu chooser, jadi eksekutor mengetuk "Select
+     *  files" sendiri (sekali saja per run) buat memicunya; berlaku
+     *  sama untuk dialog yang baru dibuka run ini maupun dialog
+     *  sisa sesi sebelumnya (keduanya dipulihkan dengan cara yang
+     *  sama, tanpa dibedakan). v0.1.64: tap-nya tap beneran
+     *  (dispatchTouchEvent di rect tombol, pola studioTapAt) —
+     *  klik JS .click() tidak memicu chooser. Sesudah tap, poll
+     *  sampai nama file
+     *  muncul; bila anggaran habis dan chooser sudah tersaji, tetap
+     *  lanjut isi judul — nama file bisa tidak tampil sebagai teks
+     *  dan isi judul punya verifikasi baca-balik sendiri. Bila
+     */
     private fun studioWaitDialogDiagJs(): String {
         return try {
             RustBridge.nativeExecutorStudioWaitDialogDiag()
@@ -5071,31 +5096,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var dlg=document.querySelector('ytcp-uploads-dialog');var scope=dlg||document;var hasTitle=0;var tas=[...scope.querySelectorAll('textarea,[contenteditable],input,[role="textbox"]')].filter(function(t){return t.offsetParent!==null;});for(var i=0;i<tas.length;i++){var s=((tas[i].getAttribute('aria-label')||'')+' '+(tas[i].getAttribute('placeholder')||'')).toLowerCase();if(s.indexOf('title')>=0||s.indexOf('judul')>=0){hasTitle=1;break;}}var heading=0;if(dlg){var ht=(dlg.innerText||'').toLowerCase();if(ht.indexOf('upload videos')>=0||ht.indexOf('upload video')>=0||ht.indexOf('unggah video')>=0)heading=1;}var fname=$fileQuoted;var fileSeen=0;if(fname){var t=document.body?document.body.innerText:'';var base=fname.replace(/\.[^.]+$/,'');if(t.indexOf(fname)>=0||t.indexOf(base)>=0)fileSeen=1;else{var ins=[...document.querySelectorAll('input,textarea')];for(var q=0;q<ins.length;q++){var v=ins[q].value||'';if(v&&v.indexOf(base)>=0){fileSeen=1;break;}}}}var hasInput=!!document.querySelector('input[type="file"]');return (hasTitle||heading?'1':'0')+'|'+fileSeen+'|'+(hasInput?'1':'0')+'|'+(dlg?'1':'0');})()"""
         return js
     }
-
-     *  upload kebuka + file benar tersaji ke chooser (flag
-     *  studioChooserServed dari cabang onShowFileChooser). Dialog
-     *  diterima bila ada kolom judul ATAU heading "Upload videos" /
-     *  "Unggah video" di dalam dialog; nama file yang dipilih dicek
-     *  kemunculannya di teks halaman DAN di nilai kolom isian
-     *  (judul terisi nama file sesudah dipilih — nilai input tidak
-     *  masuk innerText). Poll 30x1 dtk. Bila dialog tidak kebuka,
-     *  detail gagal membawa bukti: 300 karakter pertama teks
-     *  halaman + label tombol + ada/tidaknya dialog, file-input,
-     *  dan flag chooser — supaya penyebabnya bisa dibaca tanpa
-     *  menebak. v0.1.63: dialog kebuka TANPA flag chooser BUKAN
-     *  lagi gagal langsung — klik menu "Upload videos" membuka
-     *  dialog TANPA memicu chooser, jadi eksekutor mengetuk "Select
-     *  files" sendiri (sekali saja per run) buat memicunya; berlaku
-     *  sama untuk dialog yang baru dibuka run ini maupun dialog
-     *  sisa sesi sebelumnya (keduanya dipulihkan dengan cara yang
-     *  sama, tanpa dibedakan). v0.1.64: tap-nya tap beneran
-     *  (dispatchTouchEvent di rect tombol, pola studioTapAt) —
-     *  klik JS .click() tidak memicu chooser. Sesudah tap, poll
-     *  sampai nama file
-     *  muncul; bila anggaran habis dan chooser sudah tersaji, tetap
-     *  lanjut isi judul — nama file bisa tidak tampil sebagai teks
-     *  dan isi judul punya verifikasi baca-balik sendiri. Bila
-     *  chooser tidak pernah tersaji, gagal jujur dengan bukti. */
     /** Keputusan runStudioWaitDialog (legacy — dipakai bila Rust gagal).
      *  Verbatim cabang if di callback runStudioWaitDialog
      *  (format `"dialogOpen|fileSeen|hasInput|hasDlg"` + flag
@@ -5241,6 +5241,10 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 7 upload: tunggu pemrosesan video selesai (maks 30
+     *  supaya angka % tidak ketukar statistik dasbor di belakang.
+     *  menit: 180x10 dtk). Status progres ditulis tiap 1 menit.
+     *  Teks dibaca dari dialog upload saja (bukan seluruh halaman)
+     */
     private fun studioProcessingJs(): String {
         return try {
             RustBridge.nativeExecutorStudioProcessing()
@@ -5253,10 +5257,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val js = """(function(){var dlg=document.querySelector('ytcp-uploads-dialog')||document.body;var t=dlg.innerText||'';var done=/processing complete|pemrosesan selesai/i.test(t)||(/upload complete|upload selesai/i.test(t)&&!/processing|memproses/i.test(t));var pct=(t.match(/(\d+)%/)||[])[1]||'';return (done?'1':'0')+'|'+pct;})()"""
         return js
     }
-
-     *  menit: 180x10 dtk). Status progres ditulis tiap 1 menit.
-     *  Teks dibaca dari dialog upload saja (bukan seluruh halaman)
-     *  supaya angka % tidak ketukar statistik dasbor di belakang. */
     /** Keputusan waitStudioProcessing (legacy — dipakai bila Rust gagal).
      *  Verbatim cabang if di callback waitStudioProcessing
      *  (`done|pct`). */
@@ -5303,6 +5303,14 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah 8 upload: klik Next masuk ke langkah berikut.
+     *  sampai aktif (maks 3 menit untuk checks, 30 dtk lainnya).
+     *  Verifikasi pakai isi KHAS langkah tujuan (daftar langkah di
+     *  sidebar menampilkan semua nama langkah, jadi nama langkah
+     *  saja bukan bukti): elements = tombol "Add an end screen" /
+     *  "Add cards"; checks = teks copyright / "No issues found";
+     *  visibility = radio/button "Schedule". Tombol Next yang
+     *  nonaktif (langkah Checks menunggu pemeriksaan) ditunggu
+     */
     private fun studioNextVerifyJs(step: String): String {
         return try {
             RustBridge.nativeExecutorStudioNextVerify(step)
@@ -5318,14 +5326,6 @@ abstract class BrowserActivity : AppCompatActivity() {
             else -> """(function(){var d=document.querySelector('ytcp-uploads-dialog')||document;var t=d.innerText||'';return (t.indexOf('Schedule')>=0||t.indexOf('Jadwalkan')>=0)?'1':'0';})()"""
         }
     }
-
-     *  Verifikasi pakai isi KHAS langkah tujuan (daftar langkah di
-     *  sidebar menampilkan semua nama langkah, jadi nama langkah
-     *  saja bukan bukti): elements = tombol "Add an end screen" /
-     *  "Add cards"; checks = teks copyright / "No issues found";
-     *  visibility = radio/button "Schedule". Tombol Next yang
-     *  nonaktif (langkah Checks menunggu pemeriksaan) ditunggu
-     *  sampai aktif (maks 3 menit untuk checks, 30 dtk lainnya). */
     private fun runStudioNext(step: String) {
         if (pendingStudioAction == null) return
         val verifyJs = studioNextVerifyJs(step)
@@ -5554,6 +5554,12 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Langkah terakhir upload: klik Schedule (terjadwal) atau Publish
+     *  video muncul di daftar (klik saja bukan bukti).
+     *  (now). Satu-satunya langkah yang memakai tap beneran sebagai
+     *  fallback (tombol satu-kali; dialog ketutup sesudah klik).
+     *  Verifikasi: dialog upload ketutup (kolom judul hilang). Baru
+     *  sesudah itu verifikasi isi Content — status "done" HANYA bila
+     */
     private fun studioClickPublishVerifyJs(): String {
         return try {
             RustBridge.nativeExecutorStudioClickPublishVerify()
@@ -5566,12 +5572,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         val verifyJs = """(function(){var tas=[...document.querySelectorAll('textarea,[contenteditable],input,[role="textbox"]')].filter(function(t){return t.offsetParent!==null;});for(var i=0;i<tas.length;i++){var s=((tas[i].getAttribute('aria-label')||'')+' '+(tas[i].getAttribute('placeholder')||'')).toLowerCase();if(s.indexOf('title')>=0||s.indexOf('judul')>=0)return '0';}return '1';})()"""
         return verifyJs
     }
-
-     *  (now). Satu-satunya langkah yang memakai tap beneran sebagai
-     *  fallback (tombol satu-kali; dialog ketutup sesudah klik).
-     *  Verifikasi: dialog upload ketutup (kolom judul hilang). Baru
-     *  sesudah itu verifikasi isi Content — status "done" HANYA bila
-     *  video muncul di daftar (klik saja bukan bukti). */
     private fun runStudioClickPublish() {
         if (pendingStudioAction == null) return
         val scheduled = (pendingStudioSchedule ?: "now") != "now"
@@ -6132,6 +6132,14 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Unduhan http(s) lewat WebView itu sendiri (v0.1.24 — Rencana B):
+     *  tidak menumpuk di RAM di sisi mana pun.
+     *  hop 0 ke claude.ai ditolak 403 walau cookie + header browser
+     *  dikirim dari HttpURLConnection (bukti log 07:19: "UNDUH hop 0:
+     *  claude.ai -> 403") — server mengenali jejak TLS non-browser.
+     *  fetch() dari halaman memakai jaringan WebView sendiri: cookie
+     *  lengkap, header browser asli, TLS Chrome. Isi di-streaming
+     *  lewat SenzHttp per potongan (ReadableStream) supaya file besar
+     */
     private fun downloadHttpJs(): String {
         return try {
             RustBridge.nativeExecutorDownloadHttp()
@@ -6165,14 +6173,6 @@ abstract class BrowserActivity : AppCompatActivity() {
             "}catch(e){try{window.SenzHttp.onError('js '+e.message,window.__senzBridgeNonce);}catch(_){}}})();"
         return js
     }
-
-     *  hop 0 ke claude.ai ditolak 403 walau cookie + header browser
-     *  dikirim dari HttpURLConnection (bukti log 07:19: "UNDUH hop 0:
-     *  claude.ai -> 403") — server mengenali jejak TLS non-browser.
-     *  fetch() dari halaman memakai jaringan WebView sendiri: cookie
-     *  lengkap, header browser asli, TLS Chrome. Isi di-streaming
-     *  lewat SenzHttp per potongan (ReadableStream) supaya file besar
-     *  tidak menumpuk di RAM di sisi mana pun. */
     private fun downloadHttpViaWebView(dlUrl: String, fileName: String) {
         if (!::webView.isInitialized) return
         pendingHttpFileName = fileName
