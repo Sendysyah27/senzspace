@@ -8,6 +8,18 @@
 //! Sesi login sendiri TIDAK disimpan di crate ini — sesi hidup di WebView
 //! Android per Space (data directory terpisah per proses). Crate ini hanya
 //! mengatur registry, nama, warna, situs utama, dan batas jumlah Space.
+//!
+//! Modul fase 1 (cermin persis kode Kotlin Android):
+//! - [`slot_registry`]: registry per nomor slot 1..=10 + JSON
+//!   SharedPreferences + migrasi slot 9-10 (sumber kebenaran untuk
+//!   `SpaceRegistry.kt`).
+//! - [`space_status`]: file status per Space di filesDir
+//!   (`SpaceStatus.kt`).
+//! - [`lock`]: hash PIN SHA-256 + aturan jeda 5x salah (`LockStore.kt`).
+
+pub mod lock;
+pub mod slot_registry;
+pub mod space_status;
 
 /// Batas maksimal Space (D1).
 pub const MAX_SPACES: usize = 10;

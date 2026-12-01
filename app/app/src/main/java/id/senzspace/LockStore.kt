@@ -9,6 +9,11 @@ import java.util.UUID
 // disimpan hanya hash SHA-256 (salt acak per install) + status aktif.
 // Pengaktifan dipilih pengguna (D4): kunci MATI secara default sampai
 // dihidupkan di Pengaturan.
+// Aturan hash + jeda sumber kebenarannya Rust profile-core (lock);
+// fungsi di sini mendelegasikan ke RustBridge, dengan fallback ke
+// implementasi Kotlin lama (legacy*) bila native gagal — app TIDAK BOLEH
+// mati karena Rust. SKEMA HASH TIDAK BOLEH BERUBAH (SHA-256 hex dari
+// "$salt:$pin") supaya PIN lama tetap valid.
 object LockStore {
     private const val PREFS = "senzspace_lock"
     private const val KEY_ENABLED = "enabled"
@@ -38,9 +43,11 @@ object LockStore {
     }
 
     private fun hash(pin: String, salt: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256")
-            .digest("$salt:$pin".toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        return try {
+            RustBridge.nativeLockHash(pin, salt)
+        } catch (t: Throwable) {
+            legacyHash(pin, salt)
+        }
     }
 
     fun setupPin(ctx: Context, pin: String) {
@@ -54,7 +61,11 @@ object LockStore {
 
     fun verifyPin(ctx: Context, pin: String): Boolean {
         val stored = prefs(ctx).getString(KEY_HASH, null) ?: return false
-        return hash(pin, salt(ctx)) == stored
+        return try {
+            RustBridge.nativeLockVerifyPin(pin, salt(ctx), stored)
+        } catch (t: Throwable) {
+            legacyHash(pin, salt(ctx)) == stored
+        }
     }
 
     fun setEnabled(ctx: Context, enabled: Boolean) {
@@ -72,6 +83,71 @@ object LockStore {
 
     /** Catat percobaan gagal. Kembalikan jumlah percobaan saat ini. */
     fun recordFailure(ctx: Context): Int {
+        return try {
+            val attempts = prefs(ctx).getInt(KEY_ATTEMPTS, 0)
+            val now = System.currentTimeMillis()
+            val packed = RustBridge.nativeLockRecordFailure(attempts, now)
+            // Format Rust: "<n>|<lockout 0|1>|<lockoutUntil>|<attemptsStored>".
+            // Parse DULU, baru tulis — bila packed buruk, fallback legacy
+            // jalan sekali (tidak ada hitungan ganda).
+            val parts = packed.split("|")
+            if (parts.size != 4) throw IllegalStateException("Rust recordFailure: packed buruk")
+            val n = parts[0].toInt()
+            val isLockout = parts[1] == "1"
+            val lockoutUntil = parts[2].toLong()
+            val stored = parts[3].toInt()
+            val edit = prefs(ctx).edit().putInt(KEY_ATTEMPTS, stored)
+            if (isLockout) {
+                edit.putLong(KEY_LOCKOUT_UNTIL, lockoutUntil)
+            }
+            edit.apply()
+            n
+        } catch (t: Throwable) {
+            legacyRecordFailure(ctx)
+        }
+    }
+
+    fun resetFailures(ctx: Context) {
+        prefs(ctx).edit().putInt(KEY_ATTEMPTS, 0).apply()
+    }
+
+    fun attemptsLeft(ctx: Context): Int {
+        val attempts = prefs(ctx).getInt(KEY_ATTEMPTS, 0)
+        return try {
+            RustBridge.nativeLockAttemptsLeft(attempts)
+        } catch (t: Throwable) {
+            MAX_ATTEMPTS - attempts
+        }
+    }
+
+    fun isLockedOut(ctx: Context): Boolean {
+        val until = prefs(ctx).getLong(KEY_LOCKOUT_UNTIL, 0L)
+        return try {
+            RustBridge.nativeLockIsLockedOut(System.currentTimeMillis(), until)
+        } catch (t: Throwable) {
+            System.currentTimeMillis() < until
+        }
+    }
+
+    fun lockoutRemainingMs(ctx: Context): Long {
+        val until = prefs(ctx).getLong(KEY_LOCKOUT_UNTIL, 0L)
+        return try {
+            RustBridge.nativeLockoutRemainingMs(System.currentTimeMillis(), until)
+        } catch (t: Throwable) {
+            until - System.currentTimeMillis()
+        }
+    }
+
+    // ---- Implementasi Kotlin lama (fallback bila native gagal) ----
+    // JANGAN HAPUS. Perilakunya identik dengan LockStore.kt sebelum fase 1.
+
+    private fun legacyHash(pin: String, salt: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest("$salt:$pin".toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun legacyRecordFailure(ctx: Context): Int {
         val p = prefs(ctx)
         val n = p.getInt(KEY_ATTEMPTS, 0) + 1
         val edit = p.edit().putInt(KEY_ATTEMPTS, n)
@@ -82,19 +158,6 @@ object LockStore {
         edit.apply()
         return n
     }
-
-    fun resetFailures(ctx: Context) {
-        prefs(ctx).edit().putInt(KEY_ATTEMPTS, 0).apply()
-    }
-
-    fun attemptsLeft(ctx: Context): Int =
-        MAX_ATTEMPTS - prefs(ctx).getInt(KEY_ATTEMPTS, 0)
-
-    fun isLockedOut(ctx: Context): Boolean =
-        System.currentTimeMillis() < prefs(ctx).getLong(KEY_LOCKOUT_UNTIL, 0L)
-
-    fun lockoutRemainingMs(ctx: Context): Long =
-        prefs(ctx).getLong(KEY_LOCKOUT_UNTIL, 0L) - System.currentTimeMillis()
 }
 
 // Gerbang kunci: dipakai semua Activity (Main, Browser, File Manager,

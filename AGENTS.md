@@ -1608,3 +1608,30 @@ Jangan cuma diagnosa dari kodenya.
   CI memasang cargo-ndk + NDK). NDK dipakai 30.0.16248370.
   Tanpa ubah perilaku: WatchdogWorker, manifest, applicationId,
   signing, versionCode 91 / versionName 0.1.86 tidak disentuh.
+- RUST 1 (1 Des, v0.1.86 — fase 1 rewrite, port logika murni ke Rust,
+  TANPA ubah perilaku): profile-core tambah 3 modul (slot_registry,
+  space_status, lock; dep baru serde/serde_json/sha2) + senzspace-core
+  tambah 17 native method di RustBridge. Aturan di Rust: seed 9 entri
+  (Claude 1-6 + AI Studio + YT Studio 9-10; slot 8 Transkrip TIDAK
+  dibuat seed — hanya ada di install lama), migrasi satu-kali tambah
+  slot 9/10 yang kosong tanpa menimpa entri yang ada, tambah = slot
+  kosong pertama, tolak bila sudah 10; status Space baca/tulis file
+  space_<suffix>.txt + space_<suffix>_limit.txt di filesDir
+  ("LIMIT" bila kosong); PIN hash SHA-256 hex "$salt:$pin" (skema
+  TIDAK BERUBAH — PIN lama tetap valid) + jeda 5x salah / lockout
+  30 dtk (percobaan ke-5 kembalikan 5 sekaligus reset counter ke 0).
+  Kotlin (SpaceRegistry/SpaceStatus/LockStore) jadi delegasi tipis ke
+  RustBridge dengan fallback ke implementasi Kotlin lama (legacy*)
+  bila native gagal — penyimpanan TETAP di Kotlin/Android
+  (SharedPreferences + filesDir), Rust hanya terima/kembalikan
+  string/angka; LockGate (alur Activity) tetap Kotlin. Format packed
+  di batas JNI: load/rename "changed=0|1\n<json>", add "<slot>\n<json>"
+  (null bila penuh), recordFailure "<n>|<lockout>|<until>|<stored>".
+  Beda byte JSON: serde_json tidak meng-escape `/` seperti org.json —
+  nilai hasil parse identik. Bukti: cargo test workspace 36 tes hijau
+  (migrasi 9/10, batas 10, PIN lama), cargo-ndk arm64-v8a +
+  armeabi-v7a release hijau, 19 simbol JNI ter-export di kedua .so.
+  Tanpa ubah perilaku: WatchdogWorker, manifest, signing,
+  versionCode 91 / versionName 0.1.86 tidak disentuh; build Gradle
+  lokal tidak bisa jalan di VM (socket JVM di-intercept sandbox) —
+  CI yang membuktikan kompilasi Kotlin.
