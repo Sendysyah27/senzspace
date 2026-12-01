@@ -386,7 +386,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeLockoutRemainingMs(
 // - Daftar file -> JSON array `[{"name","dir","size","modified"}]`.
 // - Auth rate state -> JSON `{"failures":[...],"blocked_until":N}`.
 
-use profile_core::{api_http, api_routes, file_store};
+use profile_core::{api_http, api_routes, file_store, guard};
 
 /// Format packed ApiResponse: `"<status>\n<body>"`.
 fn pack_response(r: api_routes::ApiResponse) -> String {
@@ -1939,6 +1939,416 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidSchedule(
         return 0;
     };
     api_routes::valid_schedule(&schedule) as jboolean
+}
+
+// ---- Fase 3: guard anti-kill + watchdog (profile-core guard) ----
+// Format JSON di batas JNI (lihat guard.rs):
+// - proses: `[{"name":"<pkg>:<suffix>","importance":100}]`.
+// - nama proses: `["<pkg>:<suffix>", ...]`.
+// - service: `[{"class_name":"...","foreground":true}]`.
+// - registry: JSON array entri slot_registry (lihat `loadJson`).
+// - antrean revive: `[1, 2]`; watermark: `{"<suffix>": <shed_ms>}`.
+// Fungsi yang mengembalikan String mengembalikan null bila argumen
+// wajib bukan string (fallback legacy di Kotlin); JSON isi yang
+// gagal di-parse diperlakukan sebagai kosong (seperti `?: emptyList`
+// di Kotlin) — lihat guard.rs per fungsi.
+
+/// JNI: `RustBridge.nativeGuardIsAppVisible(procsJson, packageName)` —
+/// probe `ApiService.isAppVisible` (daftar proses null -> Kotlin
+/// kembalikan true tanpa memanggil ini).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardIsAppVisible(
+    mut env: JNIEnv,
+    _class: JClass,
+    procs_json: JString,
+    package_name: JString,
+) -> jboolean {
+    let (Some(procs_json), Some(package_name)) = (
+        get_string(&mut env, &procs_json),
+        get_string(&mut env, &package_name),
+    ) else {
+        return 0;
+    };
+    let procs = guard::parse_procs(&procs_json);
+    guard::is_app_visible(&procs, &package_name) as jboolean
+}
+
+/// JNI: `RustBridge.nativeGuardLiveSpaceSuffixes(processNamesJson, packageName)` —
+/// JSON array suffix Space yang prosesnya hidup (terurut, tanpa duplikat).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardLiveSpaceSuffixes(
+    mut env: JNIEnv,
+    _class: JClass,
+    process_names_json: JString,
+    package_name: JString,
+) -> jstring {
+    let (Some(process_names_json), Some(package_name)) = (
+        get_string(&mut env, &process_names_json),
+        get_string(&mut env, &package_name),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let names = guard::parse_process_names(&process_names_json);
+    let out = guard::live_space_suffixes(&names, &package_name);
+    new_jstring(
+        &mut env,
+        &serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
+    )
+}
+
+/// JNI: `RustBridge.nativeGuardPromoteAll(visible, apiEnabled, guardOn, processNamesJson, packageName, registryJson)` —
+/// keputusan `GuardPromoter.promoteAll` sebagai JSON
+/// `{"promote_api":bool,"promote_guard":bool,"keepalive":[{"suffix","name"}],"clear_flag":bool}`.
+/// null bila argumen wajib bukan string.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardPromoteAll(
+    mut env: JNIEnv,
+    _class: JClass,
+    visible: jboolean,
+    api_enabled: jboolean,
+    guard_on: jboolean,
+    process_names_json: JString,
+    package_name: JString,
+    registry_json: JString,
+) -> jstring {
+    let (Some(process_names_json), Some(package_name), Some(registry_json)) = (
+        get_string(&mut env, &process_names_json),
+        get_string(&mut env, &package_name),
+        get_string(&mut env, &registry_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let names = guard::parse_process_names(&process_names_json);
+    let registry = guard::parse_registry(&registry_json);
+    let d = guard::promote_all_decision(
+        visible != 0,
+        api_enabled != 0,
+        guard_on != 0,
+        &names,
+        &package_name,
+        &registry,
+    );
+    let keepalive: Vec<serde_json::Value> = d
+        .keepalive
+        .iter()
+        .map(|(suffix, name)| serde_json::json!({"suffix": suffix, "name": name}))
+        .collect();
+    new_jstring(
+        &mut env,
+        &serde_json::json!({
+            "promote_api": d.promote_api,
+            "promote_guard": d.promote_guard,
+            "keepalive": keepalive,
+            "clear_flag": d.clear_flag,
+        })
+        .to_string(),
+    )
+}
+
+/// JNI: `RustBridge.nativeGuardPickShed(availMb, lowMemory, procsJson, packageName, registryJson, filesDir, rootDir)` —
+/// slot korban shed, atau -1 bila RAM aman / tidak ada yang bisa di-shed.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardPickShed(
+    mut env: JNIEnv,
+    _class: JClass,
+    avail_mb: jlong,
+    low_memory: jboolean,
+    procs_json: JString,
+    package_name: JString,
+    registry_json: JString,
+    files_dir: JString,
+    root_dir: JString,
+) -> jint {
+    let (
+        Some(procs_json),
+        Some(package_name),
+        Some(registry_json),
+        Some(files_dir),
+        Some(root_dir),
+    ) = (
+        get_string(&mut env, &procs_json),
+        get_string(&mut env, &package_name),
+        get_string(&mut env, &registry_json),
+        get_string(&mut env, &files_dir),
+        get_string(&mut env, &root_dir),
+    )
+    else {
+        return -1;
+    };
+    let procs = guard::parse_procs(&procs_json);
+    let registry = guard::parse_registry(&registry_json);
+    guard::pick_shed_victim(
+        &guard::MemState {
+            avail_mb,
+            low_memory: low_memory != 0,
+        },
+        &procs,
+        &package_name,
+        &registry,
+        Path::new(&files_dir),
+        Path::new(&root_dir),
+    )
+}
+
+/// JNI: `RustBridge.nativeGuardRevive(apiAlive, lowMemory, availMb, procsJson, packageName, registryJson, filesDir, reviveQueueJson)` —
+/// keputusan `reviveDeadSpaces` sebagai JSON
+/// `{"queue":[slot],"revive":[slot],"held":null|"api-dead"|"ram"|"foreign"}`.
+/// null bila argumen wajib bukan string.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardRevive(
+    mut env: JNIEnv,
+    _class: JClass,
+    api_alive: jboolean,
+    low_memory: jboolean,
+    avail_mb: jlong,
+    procs_json: JString,
+    package_name: JString,
+    registry_json: JString,
+    files_dir: JString,
+    revive_queue_json: JString,
+) -> jstring {
+    let (
+        Some(procs_json),
+        Some(package_name),
+        Some(registry_json),
+        Some(files_dir),
+        Some(revive_queue_json),
+    ) = (
+        get_string(&mut env, &procs_json),
+        get_string(&mut env, &package_name),
+        get_string(&mut env, &registry_json),
+        get_string(&mut env, &files_dir),
+        get_string(&mut env, &revive_queue_json),
+    )
+    else {
+        return std::ptr::null_mut();
+    };
+    let procs = guard::parse_procs(&procs_json);
+    let registry = guard::parse_registry(&registry_json);
+    let queue = guard::parse_revive_queue(&revive_queue_json);
+    let d = guard::revive_decision(
+        api_alive != 0,
+        &guard::MemState {
+            avail_mb,
+            low_memory: low_memory != 0,
+        },
+        &procs,
+        &package_name,
+        &registry,
+        Path::new(&files_dir),
+        &queue,
+    );
+    new_jstring(
+        &mut env,
+        &serde_json::json!({
+            "queue": d.queue,
+            "revive": d.revive,
+            "held": d.held,
+        })
+        .to_string(),
+    )
+}
+
+/// JNI: `RustBridge.nativeGuardForegroundServiceMap(servicesJson)` —
+/// objek JSON suffix -> bool (`WatchdogGuardService.foregroundServiceMap`).
+/// null bila argumen bukan string.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardForegroundServiceMap(
+    mut env: JNIEnv,
+    _class: JClass,
+    services_json: JString,
+) -> jstring {
+    let Some(services_json) = get_string(&mut env, &services_json) else {
+        return std::ptr::null_mut();
+    };
+    let services = guard::parse_services(&services_json);
+    let m = guard::foreground_service_map(&services);
+    new_jstring(&mut env, &m.to_string())
+}
+
+/// JNI: `RustBridge.nativeGuardWriteState(filesDir, nowMs, shedCount, lastShedMs, shedConfirmedCount, shedRefusedCount, reviveQueueJson, reviveCount, lastReviveMs, lastConfirmedJson, fgsJson)` —
+/// tulis heartbeat + guard-state.json atomik (seperti
+/// `WatchdogGuardService.writeGuardState`); tanpa nilai balik —
+/// semua error I/O ditelan diam.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardWriteState(
+    mut env: JNIEnv,
+    _class: JClass,
+    files_dir: JString,
+    now_ms: jlong,
+    shed_count: jint,
+    last_shed_ms: jlong,
+    shed_confirmed_count: jint,
+    shed_refused_count: jint,
+    revive_queue_json: JString,
+    revive_count: jint,
+    last_revive_ms: jlong,
+    last_confirmed_json: JString,
+    fgs_json: JString,
+) {
+    let (Some(files_dir), Some(revive_queue_json), Some(last_confirmed_json), Some(fgs_json)) = (
+        get_string(&mut env, &files_dir),
+        get_string(&mut env, &revive_queue_json),
+        get_string(&mut env, &last_confirmed_json),
+        get_string(&mut env, &fgs_json),
+    ) else {
+        return;
+    };
+    let counters = guard::GuardCounters {
+        shed_count: shed_count as i64,
+        last_shed_ms,
+        shed_confirmed_count: shed_confirmed_count as i64,
+        shed_refused_count: shed_refused_count as i64,
+        revive_count: revive_count as i64,
+        last_revive_ms,
+        last_confirmed_shed_ms: guard::parse_watermark(&last_confirmed_json),
+    };
+    let queue = guard::parse_revive_queue(&revive_queue_json);
+    guard::write_guard_state(
+        Path::new(&files_dir),
+        now_ms,
+        &counters,
+        &queue,
+        Some(&fgs_json),
+        Some(&last_confirmed_json),
+    );
+}
+
+/// JNI: `RustBridge.nativeGuardRestoreCounters(filesDir)` — penghitung
+/// dari guard-state.json sebagai JSON
+/// `{"shed_count":N,"last_shed_ms":N,"shed_confirmed_count":N,"shed_refused_count":N,"revive_count":N,"last_revive_ms":N,"last_confirmed_shed_ms":{...}}`;
+/// file tidak ada / rusak -> semua nol.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardRestoreCounters(
+    mut env: JNIEnv,
+    _class: JClass,
+    files_dir: JString,
+) -> jstring {
+    let Some(files_dir) = get_string(&mut env, &files_dir) else {
+        return std::ptr::null_mut();
+    };
+    let c = guard::restore_guard_counters(Path::new(&files_dir));
+    new_jstring(
+        &mut env,
+        &serde_json::json!({
+            "shed_count": c.shed_count,
+            "last_shed_ms": c.last_shed_ms,
+            "shed_confirmed_count": c.shed_confirmed_count,
+            "shed_refused_count": c.shed_refused_count,
+            "revive_count": c.revive_count,
+            "last_revive_ms": c.last_revive_ms,
+            "last_confirmed_shed_ms": c.last_confirmed_shed_ms,
+        })
+        .to_string(),
+    )
+}
+
+/// JNI: `RustBridge.nativeGuardConsumeShedMarkers(filesDir, watermarkJson)` —
+/// konsumsi marker shed sebagai JSON
+/// `{"shed_delta":N,"last_shed_ms":N,"confirmed_delta":N,"refused_delta":N,"watermark":{...}}`.
+/// null bila argumen wajib bukan string.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardConsumeShedMarkers(
+    mut env: JNIEnv,
+    _class: JClass,
+    files_dir: JString,
+    watermark_json: JString,
+) -> jstring {
+    let (Some(files_dir), Some(watermark_json)) = (
+        get_string(&mut env, &files_dir),
+        get_string(&mut env, &watermark_json),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let watermark = guard::parse_watermark(&watermark_json);
+    let out = guard::consume_shed_markers(Path::new(&files_dir), &watermark);
+    new_jstring(
+        &mut env,
+        &serde_json::json!({
+            "shed_delta": out.shed_delta,
+            "last_shed_ms": out.last_shed_ms,
+            "confirmed_delta": out.confirmed_delta,
+            "refused_delta": out.refused_delta,
+            "watermark": out.watermark,
+        })
+        .to_string(),
+    )
+}
+
+/// JNI: `RustBridge.nativeGuardShedPendingJson(slot, nowMs)` — JSON marker
+/// shed pending (`sendShedBroadcast`).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardShedPendingJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    slot: jint,
+    now_ms: jlong,
+) -> jstring {
+    new_jstring(&mut env, &guard::shed_pending_marker_json(slot, now_ms))
+}
+
+/// JNI: `RustBridge.nativeGuardShedRefusedJson(slot, nowMs, reason)` — JSON
+/// marker penolakan shed (`writeShedRefusedMarker`).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardShedRefusedJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    slot: jint,
+    now_ms: jlong,
+    reason: JString,
+) -> jstring {
+    let Some(reason) = get_string(&mut env, &reason) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &guard::shed_refused_marker_json(slot, now_ms, &reason),
+    )
+}
+
+/// JNI: `RustBridge.nativeGuardNotifIdForSuffix(suffix)` — ID notifikasi
+/// KeepAlive (1101..1110, lain 1100).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardNotifIdForSuffix(
+    mut env: JNIEnv,
+    _class: JClass,
+    suffix: JString,
+) -> jint {
+    let Some(suffix) = get_string(&mut env, &suffix) else {
+        return 1100;
+    };
+    guard::notif_id_for_suffix(&suffix)
+}
+
+/// JNI: `RustBridge.nativeGuardSuffixFromServiceClass(className)` — suffix
+/// dari nama kelas service; null bila tidak dikenal.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardSuffixFromServiceClass(
+    mut env: JNIEnv,
+    _class: JClass,
+    class_name: JString,
+) -> jstring {
+    let Some(class_name) = get_string(&mut env, &class_name) else {
+        return std::ptr::null_mut();
+    };
+    match guard::suffix_from_service_class(&class_name) {
+        Some(s) => new_jstring(&mut env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeGuardSlotForSuffix(suffix)` — slot dari suffix;
+/// -1 bila tidak dikenal.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeGuardSlotForSuffix(
+    mut env: JNIEnv,
+    _class: JClass,
+    suffix: JString,
+) -> jint {
+    let Some(suffix) = get_string(&mut env, &suffix) else {
+        return -1;
+    };
+    guard::slot_for_suffix(&suffix).unwrap_or(-1)
 }
 
 #[cfg(test)]

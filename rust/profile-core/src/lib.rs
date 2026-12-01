@@ -25,10 +25,16 @@
 //!   auth Bearer, rate limit, envelope error, head respons).
 //! - [`api_routes`]: validator + pembangun respons tiap rute ApiServer
 //!   (`ApiServer.kt`).
+//!
+//! Modul fase 3 (cermin persis kode Kotlin Android):
+//! - [`guard`]: keputusan guard anti-kill + watchdog
+//!   (`WatchdogGuardService.kt`, `KeepAliveService.kt`,
+//!   `ApiService.isAppVisible`).
 
 pub mod api_http;
 pub mod api_routes;
 pub mod file_store;
+pub mod guard;
 pub mod jsonx;
 pub mod lock;
 pub mod slot_registry;

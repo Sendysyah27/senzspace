@@ -443,4 +443,123 @@ object RustBridge {
     /** Schedule "now" atau cocok penuh ^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$? */
     @JvmStatic
     external fun nativeApiValidSchedule(schedule: String): Boolean
+
+    // ---- Fase 3: guard anti-kill + watchdog (profile-core guard) ----
+    // Format JSON di batas JNI (lihat rust/profile-core/src/guard.rs):
+    // - proses: `[{"name":"<pkg>:<suffix>","importance":100}]`.
+    // - nama proses: `["<pkg>:<suffix>", ...]`.
+    // - service: `[{"class_name":"...","foreground":true}]`.
+    // - registry: JSON array entri slot_registry (lihat `loadJson`).
+    // - antrean revive: `[1, 2]`; watermark: `{"<suffix>": <shed_ms>}`.
+    // Fungsi String mengembalikan null bila argumen wajib bukan string
+    // (pemanggil WAJIB fallback legacy); JSON isi yang gagal di-parse
+    // diperlakukan sebagai kosong (seperti `?: emptyList` di Kotlin).
+
+    /** Probe `ApiService.isAppVisible` (daftar proses null -> Kotlin kembalikan true tanpa memanggil ini). */
+    @JvmStatic
+    external fun nativeGuardIsAppVisible(procsJson: String, packageName: String): Boolean
+
+    /** JSON array suffix Space yang prosesnya hidup (terurut, tanpa duplikat). */
+    @JvmStatic
+    external fun nativeGuardLiveSpaceSuffixes(processNamesJson: String, packageName: String): String
+
+    /**
+     * Keputusan `GuardPromoter.promoteAll` sebagai JSON
+     * `{"promote_api":bool,"promote_guard":bool,"keepalive":[{"suffix","name"}],"clear_flag":bool}`.
+     * null bila argumen wajib bukan string.
+     */
+    @JvmStatic
+    external fun nativeGuardPromoteAll(
+        visible: Boolean,
+        apiEnabled: Boolean,
+        guardOn: Boolean,
+        processNamesJson: String,
+        packageName: String,
+        registryJson: String
+    ): String?
+
+    /** Slot korban shed, atau -1 bila RAM aman / tidak ada yang bisa di-shed. */
+    @JvmStatic
+    external fun nativeGuardPickShed(
+        availMb: Long,
+        lowMemory: Boolean,
+        procsJson: String,
+        packageName: String,
+        registryJson: String,
+        filesDir: String,
+        rootDir: String
+    ): Int
+
+    /**
+     * Keputusan `reviveDeadSpaces` sebagai JSON
+     * `{"queue":[slot],"revive":[slot],"held":null|"api-dead"|"ram"|"foreign"}`.
+     * null bila argumen wajib bukan string.
+     */
+    @JvmStatic
+    external fun nativeGuardRevive(
+        apiAlive: Boolean,
+        lowMemory: Boolean,
+        availMb: Long,
+        procsJson: String,
+        packageName: String,
+        registryJson: String,
+        filesDir: String,
+        reviveQueueJson: String
+    ): String?
+
+    /** Objek JSON suffix -> bool (`WatchdogGuardService.foregroundServiceMap`). null bila argumen bukan string. */
+    @JvmStatic
+    external fun nativeGuardForegroundServiceMap(servicesJson: String): String?
+
+    /** Tulis heartbeat + guard-state.json atomik (tanpa nilai balik; semua error I/O ditelan diam). */
+    @JvmStatic
+    external fun nativeGuardWriteState(
+        filesDir: String,
+        nowMs: Long,
+        shedCount: Int,
+        lastShedMs: Long,
+        shedConfirmedCount: Int,
+        shedRefusedCount: Int,
+        reviveQueueJson: String,
+        reviveCount: Int,
+        lastReviveMs: Long,
+        lastConfirmedJson: String,
+        fgsJson: String
+    )
+
+    /**
+     * Penghitung dari guard-state.json sebagai JSON
+     * `{"shed_count":N,"last_shed_ms":N,"shed_confirmed_count":N,"shed_refused_count":N,"revive_count":N,"last_revive_ms":N,"last_confirmed_shed_ms":{...}}`;
+     * file tidak ada / rusak -> semua nol.
+     */
+    @JvmStatic
+    external fun nativeGuardRestoreCounters(filesDir: String): String
+
+    /**
+     * Konsumsi marker shed sebagai JSON
+     * `{"shed_delta":N,"last_shed_ms":N,"confirmed_delta":N,"refused_delta":N,"watermark":{...}}`.
+     * null bila argumen wajib bukan string.
+     */
+    @JvmStatic
+    external fun nativeGuardConsumeShedMarkers(filesDir: String, watermarkJson: String): String?
+
+    /** JSON marker shed pending (`sendShedBroadcast`). */
+    @JvmStatic
+    external fun nativeGuardShedPendingJson(slot: Int, nowMs: Long): String
+
+    /** JSON marker penolakan shed (`writeShedRefusedMarker`). */
+    @JvmStatic
+    external fun nativeGuardShedRefusedJson(slot: Int, nowMs: Long, reason: String): String
+
+    /** ID notifikasi KeepAlive (1101..1110, lain 1100). */
+    @JvmStatic
+    external fun nativeGuardNotifIdForSuffix(suffix: String): Int
+
+    /** Suffix dari nama kelas service; null bila tidak dikenal. */
+    @JvmStatic
+    external fun nativeGuardSuffixFromServiceClass(className: String): String?
+
+    /** Slot dari suffix; -1 bila tidak dikenal. */
+    @JvmStatic
+    external fun nativeGuardSlotForSuffix(suffix: String): Int
 }

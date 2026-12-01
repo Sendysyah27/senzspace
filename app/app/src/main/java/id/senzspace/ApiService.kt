@@ -109,21 +109,47 @@ class ApiService : Service() {
                 val am = ctx.getSystemService(Context.ACTIVITY_SERVICE)
                     as ActivityManager
                 val procs = am.runningAppProcesses ?: return true
-                procs.any {
-                    it.processName.startsWith(ctx.packageName) &&
-                        (it.importance ==
-                            ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
-                            it.importance ==
-                            ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE ||
-                            it.importance ==
-                            ActivityManager.RunningAppProcessInfo.IMPORTANCE_TOP_SLEEPING ||
-                            it.importance ==
-                            ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE)
+                try {
+                    RustBridge.nativeGuardIsAppVisible(procsJson(procs), ctx.packageName)
+                } catch (t: Throwable) {
+                    legacyIsAppVisible(procs, ctx.packageName)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "isAppVisible: probe gagal — anggap foreground: ${e.message}")
                 true
             }
+        }
+
+        /** Probe lama (verbatim) — fallback bila native gagal. */
+        private fun legacyIsAppVisible(
+            procs: List<ActivityManager.RunningAppProcessInfo>,
+            packageName: String
+        ): Boolean {
+            return procs.any {
+                it.processName.startsWith(packageName) &&
+                    (it.importance ==
+                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+                        it.importance ==
+                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE ||
+                        it.importance ==
+                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_TOP_SLEEPING ||
+                        it.importance ==
+                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE)
+            }
+        }
+
+        /** Proses -> JSON `[{"name","importance"}]` untuk Rust (guard). */
+        private fun procsJson(
+            procs: List<ActivityManager.RunningAppProcessInfo>
+        ): String {
+            val arr = org.json.JSONArray()
+            for (p in procs) {
+                arr.put(org.json.JSONObject().apply {
+                    put("name", p.processName)
+                    put("importance", p.importance)
+                })
+            }
+            return arr.toString()
         }
 
         fun stop(ctx: Context) {

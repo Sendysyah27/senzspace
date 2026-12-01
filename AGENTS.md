@@ -1677,3 +1677,47 @@ Jangan cuma diagnosa dari kodenya.
   tidak bisa jalan di VM — CI yang membuktikan kompilasi Kotlin.
   PELAJARAN: gh.py push-tree MENGABAIKAN .gitignore — rust/target/
   wajib dipindah aside sebelum push.
+- RUST 3 (1 Des, v0.1.86 — fase 3 rewrite, guard anti-kill +
+  watchdog ke Rust, TANPA ubah perilaku): profile-core tambah modul
+  guard.rs + senzspace-core tambah 14 native method (total 114 di
+  RustBridge). Aturan di Rust: is_app_visible (importance 100/200,
+  foreground service 125 TIDAK dihitung), live_space_suffixes,
+  promote_all_decision (idempotent; clear_flag hanya bila visible),
+  pick_shed_victim (lowMemory atau availMem < 300 MB, SATU Space
+  per tick, LRU idle, tidak pernah foreground/visible, tidak pernah
+  generating, tidak pernah yang mati), revive_decision (tahan bila
+  API mati / RAM kritis / app asing foreground; antrean dibangun
+  dari registry + everOpened; maks 2/tick; antrean TIDAK diubah
+  bila API mati/RAM kritis, DIUBAH bila app asing foreground),
+  foreground_service_map (prefix id.senzspace.KeepAlive, aistudio
+  khusus, hanya-set-true), build/restore/write_guard_state
+  (guard-heartbeat + guard-state.json, fgs bersarang di state,
+  tmp+rename), consume_shed_markers (refused/pending dihapus
+  sesudah dibaca; konfirmasi shed-<suffix>.json TIDAK dihapus,
+  watermark per suffix; sent_ms <= 0 -> parse dari nama file),
+  marker JSON pending/refused, notif_id/suffix_from_service_class/
+  slot_for_suffix. Efek samping Android TETAP tipis di Kotlin
+  (startForeground, onTrimMemory, WorkManager, broadcast,
+  getRunningServices, SharedPreferences, filesDir, SpaceLauncher)
+  — Rust hanya memutuskan. Kotlin (WatchdogGuardService,
+  KeepAliveService/GuardPromoter, ApiService.isAppVisible) jadi
+  delegasi tipis ke RustBridge dengan fallback ke implementasi
+  Kotlin lama (legacy*, verbatim) bila native gagal. Format di
+  batas JNI: procs [{"name","importance"}], nama proses array,
+  services [{"class_name","foreground"}], registry JSON, revive
+  queue [slot], watermark object; promote ->
+  {"promote_api","promote_guard","keepalive":[{"suffix","name"}],
+  "clear_flag"}; revive -> {"queue","revive","held":null|
+  "api-dead"|"ram"|"foreign"}; consume -> {"shed_delta",
+  "last_shed_ms","confirmed_delta","refused_delta","watermark"};
+  restore -> counters JSON; null String = fallback legacy; parse
+  gagal -> kosong. Beda byte JSON: serde_json mengurutkan kunci
+  alfabetis (konsumen mem-parse JSON). Bukti: cargo test workspace
+  94 + 7 tes hijau (23 tes guard baru), clippy 0 warning, fmt
+  bersih, cargo-ndk arm64-v8a + armeabi-v7a release hijau (.so
+  arm64 1.351.800 B / armv7 955.684 B), 114/114 simbol JNI
+  ter-export di kedua .so (cocok per-nama dengan RustBridge.kt).
+  Tanpa ubah perilaku: WatchdogWorker, manifest, signing,
+  versionCode 91 / versionName 0.1.86 tidak disentuh; build Gradle
+  lokal tidak bisa jalan di VM — CI yang membuktikan kompilasi
+  Kotlin.

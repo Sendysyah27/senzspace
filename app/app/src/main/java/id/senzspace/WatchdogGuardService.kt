@@ -16,6 +16,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 
 // v0.1.72 — guardian watchdog: foreground service di proses sendiri
@@ -129,15 +130,19 @@ class WatchdogGuardService : Service() {
                 ctx.sendBroadcast(intent)
                 if (writePendingMarker) {
                     val now = System.currentTimeMillis()
-                    val obj = JSONObject().apply {
-                        put("slot", slot)
-                        put("sent_ms", now)
-                        put("source", "manual")
+                    val content = try {
+                        RustBridge.nativeGuardShedPendingJson(slot, now)
+                    } catch (_: Throwable) {
+                        JSONObject().apply {
+                            put("slot", slot)
+                            put("sent_ms", now)
+                            put("source", "manual")
+                        }.toString()
                     }
                     val f = File(ctx.filesDir, "shed-pending-$slot-$now.json")
                     val tmp = File(ctx.filesDir, "shed-pending-$slot-$now.json.tmp")
-                    tmp.writeText(obj.toString())
-                    if (!tmp.renameTo(f)) f.writeText(obj.toString())
+                    tmp.writeText(content)
+                    if (!tmp.renameTo(f)) f.writeText(content)
                 }
                 Log.i(TAG, "sendShedBroadcast: slot=$slot")
             } catch (e: Exception) {
@@ -154,15 +159,19 @@ class WatchdogGuardService : Service() {
         fun writeShedRefusedMarker(ctx: Context, slot: Int, reason: String) {
             try {
                 val now = System.currentTimeMillis()
-                val obj = JSONObject().apply {
-                    put("slot", slot)
-                    put("refused_ms", now)
-                    put("reason", reason)
+                val content = try {
+                    RustBridge.nativeGuardShedRefusedJson(slot, now, reason)
+                } catch (_: Throwable) {
+                    JSONObject().apply {
+                        put("slot", slot)
+                        put("refused_ms", now)
+                        put("reason", reason)
+                    }.toString()
                 }
                 val f = File(ctx.filesDir, "shed-refused-$slot-$now.json")
                 val tmp = File(ctx.filesDir, "shed-refused-$slot-$now.json.tmp")
-                tmp.writeText(obj.toString())
-                if (!tmp.renameTo(f)) f.writeText(obj.toString())
+                tmp.writeText(content)
+                if (!tmp.renameTo(f)) f.writeText(content)
                 Log.i(TAG, "writeShedRefusedMarker: slot=$slot reason=$reason")
             } catch (e: Exception) {
                 Log.w(TAG, "writeShedRefusedMarker gagal: ${e.message}")
@@ -377,6 +386,43 @@ class WatchdogGuardService : Service() {
         am.getMemoryInfo(info)
         val availMb = info.availMem / (1024 * 1024)
         if (!info.lowMemory && availMb >= SHED_AVAIL_MB) return
+        val victimSlot = try {
+            RustBridge.nativeGuardPickShed(
+                availMb,
+                info.lowMemory,
+                procsJson(am),
+                packageName,
+                SpaceRegistry.loadJson(this),
+                filesDir.absolutePath,
+                FileStore.rootDir(this).absolutePath
+            )
+        } catch (t: Throwable) {
+            legacyPickShedVictim(am)
+        }
+        if (victimSlot < 0) {
+            Log.i(
+                TAG,
+                "memoryGuard: RAM kritis (avail=${availMb}MB low=${info.lowMemory}) " +
+                    "tapi tidak ada Space yang bisa di-shed"
+            )
+            return
+        }
+        // v0.1.79: tick guard TIDAK menulis marker pending
+        // (writePendingMarker=false) — counter dinaikkan langsung
+        // di bawah; kalau marker juga ditulis, shed dihitung ganda
+        // (langsung + konsumsi marker).
+        sendShedBroadcast(this, victimSlot, writePendingMarker = false)
+        shedCount++
+        lastShedMs = System.currentTimeMillis()
+        Log.i(
+            TAG,
+            "memoryGuard: shed slot=$victimSlot " +
+                "(avail=${availMb}MB low=${info.lowMemory})"
+        )
+    }
+
+    /** Pilih korban shed lama (verbatim) — fallback bila native gagal. */
+    private fun legacyPickShedVictim(am: ActivityManager): Int {
         val procs = try {
             am.runningAppProcesses ?: emptyList()
         } catch (_: Exception) {
@@ -409,26 +455,7 @@ class WatchdogGuardService : Service() {
                 victimSlot = entry.slot
             }
         }
-        if (victimSlot < 0) {
-            Log.i(
-                TAG,
-                "memoryGuard: RAM kritis (avail=${availMb}MB low=${info.lowMemory}) " +
-                    "tapi tidak ada Space yang bisa di-shed"
-            )
-            return
-        }
-        // v0.1.79: tick guard TIDAK menulis marker pending
-        // (writePendingMarker=false) — counter dinaikkan langsung
-        // di bawah; kalau marker juga ditulis, shed dihitung ganda
-        // (langsung + konsumsi marker).
-        sendShedBroadcast(this, victimSlot, writePendingMarker = false)
-        shedCount++
-        lastShedMs = System.currentTimeMillis()
-        Log.i(
-            TAG,
-            "memoryGuard: shed slot=$victimSlot " +
-                "(avail=${availMb}MB low=${info.lowMemory})"
-        )
+        return victimSlot
     }
 
     /** v0.1.86 (§3 P0-C) — revive otomatis Space yang mati.
@@ -454,6 +481,93 @@ class WatchdogGuardService : Service() {
      *  GuardPromoter.promoteAll); overlay permission membebaskan
      *  launch dari BAL (v0.1.42). */
     private fun reviveDeadSpaces() {
+        val apiAlive = WatchdogWorker.isApiAlive(this)
+        val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        try {
+            am.getMemoryInfo(memInfo)
+        } catch (_: Exception) {
+        }
+        val availMb = memInfo.availMem / (1024 * 1024)
+        val decisionJson = try {
+            RustBridge.nativeGuardRevive(
+                apiAlive,
+                memInfo.lowMemory,
+                availMb,
+                procsJson(am),
+                packageName,
+                SpaceRegistry.loadJson(this),
+                filesDir.absolutePath,
+                reviveQueueJson()
+            )
+        } catch (t: Throwable) {
+            null
+        }
+        if (decisionJson != null) {
+            applyReviveDecision(decisionJson)
+            return
+        }
+        legacyReviveDeadSpaces()
+    }
+
+    /** Jalankan keputusan revive dari Rust (JSON). */
+    private fun applyReviveDecision(decisionJson: String) {
+        val obj = try {
+            JSONObject(decisionJson)
+        } catch (e: Exception) {
+            Log.w(TAG, "revive: parse keputusan Rust gagal: ${e.message}")
+            return
+        }
+        val queueArr = obj.optJSONArray("queue") ?: JSONArray()
+        reviveQueue.clear()
+        for (i in 0 until queueArr.length()) {
+            val slot = queueArr.optInt(i, -1)
+            if (slot >= 0) reviveQueue.add(slot)
+        }
+        when (obj.optString("held", "")) {
+            "api-dead" -> {
+                Log.d(TAG, "revive: API tidak menjawab — antrean ditahan")
+                return
+            }
+            "ram" -> {
+                Log.d(TAG, "revive: RAM kritis — antrean ditahan")
+                return
+            }
+            "foreign" -> {
+                Log.i(
+                    TAG,
+                    "revive: app asing di foreground — ${reviveQueue.size} " +
+                        "slot tetap antre ($reviveQueue)"
+                )
+                return
+            }
+        }
+        if (reviveQueue.isEmpty()) return
+        val reviveArr = obj.optJSONArray("revive") ?: JSONArray()
+        for (i in 0 until reviveArr.length()) {
+            val slot = reviveArr.optInt(i, -1)
+            if (slot < 0) continue
+            val entry = SpaceRegistry.load(this)
+                .firstOrNull { it.slot == slot } ?: continue
+            try {
+                SpaceLauncher.open(this, entry)
+                GuardPromoter.promoteAll(this)
+                reviveQueue.remove(slot)
+                reviveCount++
+                lastReviveMs = System.currentTimeMillis()
+                Log.i(
+                    TAG,
+                    "revive: slot=$slot (${entry.name}) dibuka ulang " +
+                        "via /open internal"
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "revive: slot=$slot gagal: ${e.message}")
+            }
+        }
+    }
+
+    /** Revive lama (verbatim) — fallback bila native gagal. */
+    private fun legacyReviveDeadSpaces() {
         if (!WatchdogWorker.isApiAlive(this)) {
             Log.d(TAG, "revive: API tidak menjawab — antrean ditahan")
             return
@@ -532,6 +646,53 @@ class WatchdogGuardService : Service() {
         }
     }
 
+    /** Konsumsi marker shed via Rust; fallback legacy bila native gagal.
+     *  Hasil Rust sudah mengonsumsi file (pending/refused terhapus) —
+     *  bila parse JSON hasil di Kotlin gagal, JANGAN jalankan legacy
+     *  (konfirmasi bisa terhitung ganda); cukup catat warning. */
+    private fun consumeShedMarkers() {
+        val packed = try {
+            RustBridge.nativeGuardConsumeShedMarkers(
+                filesDir.absolutePath,
+                watermarkJson()
+            )
+        } catch (t: Throwable) {
+            null
+        } ?: run {
+            try {
+                legacyConsumeShedMarkers()
+            } catch (e: Exception) {
+                Log.w(TAG, "consumeShedMarkers: legacy gagal: ${e.message}")
+            }
+            return
+        }
+        try {
+            val obj = JSONObject(packed)
+            shedCount += obj.optInt("shed_delta", 0)
+            val ms = obj.optLong("last_shed_ms", 0L)
+            if (ms > lastShedMs) lastShedMs = ms
+            shedConfirmedCount += obj.optInt("confirmed_delta", 0)
+            shedRefusedCount += obj.optInt("refused_delta", 0)
+            val wm = obj.optJSONObject("watermark")
+            if (wm != null) {
+                lastConfirmedShedMsBySuffix.clear()
+                val keys = wm.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    lastConfirmedShedMsBySuffix[k] = wm.optLong(k, 0L)
+                }
+            }
+            Log.i(
+                TAG,
+                "consumeShedMarkers: Rust (shed=${obj.optInt("shed_delta", 0)}, " +
+                    "confirmed=${obj.optInt("confirmed_delta", 0)}, " +
+                    "refused=${obj.optInt("refused_delta", 0)})"
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "consumeShedMarkers: parse hasil Rust gagal: ${e.message}")
+        }
+    }
+
     /** v0.1.79 — konsumsi marker shed (satu-satunya tempat counter
      *  berubah selain kenaikan langsung memoryGuard):
      *  (1) shed-pending-<slot>-<epochMs>.json — shed yang dikirim
@@ -545,7 +706,7 @@ class WatchdogGuardService : Service() {
      *  (3) shed-refused-<slot>-<epochMs>.json — shed yang DITOLAK
      *  POST /guard (target foreground / mati): hapus sesudah
      *  dibaca, shedRefusedCount++. */
-    private fun consumeShedMarkers() {
+    private fun legacyConsumeShedMarkers() {
         try {
             val refused = filesDir.listFiles { f ->
                 f.isFile && f.name.startsWith("shed-refused-") &&
@@ -682,6 +843,31 @@ class WatchdogGuardService : Service() {
     private fun writeGuardState() {
         val now = System.currentTimeMillis()
         try {
+            RustBridge.nativeGuardWriteState(
+                filesDir.absolutePath,
+                now,
+                shedCount,
+                lastShedMs,
+                shedConfirmedCount,
+                shedRefusedCount,
+                reviveQueueJson(),
+                reviveCount,
+                lastReviveMs,
+                watermarkJson(),
+                fgsJson()
+            )
+        } catch (t: Throwable) {
+            try {
+                legacyWriteGuardState(now)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Tulis heartbeat + guard-state.json lama (verbatim) —
+     *  fallback bila native gagal. */
+    private fun legacyWriteGuardState(now: Long) {
+        try {
             val hb = File(filesDir, GUARD_HEARTBEAT_FILE)
             val tmpHb = File(filesDir, "$GUARD_HEARTBEAT_FILE.tmp")
             tmpHb.writeText(now.toString())
@@ -723,6 +909,30 @@ class WatchdogGuardService : Service() {
      *  ActivityManager.getRunningServices (milik app sendiri).
      *  Dipakai /spaces field fgs. */
     private fun foregroundServiceMap(): Map<String, Boolean> {
+        return try {
+            val json = RustBridge.nativeGuardForegroundServiceMap(servicesJson())
+                ?: throw IllegalStateException("Rust foregroundServiceMap: null")
+            parseFgsJson(json)
+        } catch (t: Throwable) {
+            legacyForegroundServiceMap()
+        }
+    }
+
+    /** Parse objek JSON fgs -> Map (default false per slot 1..10). */
+    private fun parseFgsJson(json: String): Map<String, Boolean> {
+        val out = mutableMapOf<String, Boolean>()
+        for (slot in 1..10) out[SpaceRegistry.suffixForSlot(slot)] = false
+        val obj = JSONObject(json)
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            out[k] = obj.optBoolean(k, false)
+        }
+        return out
+    }
+
+    /** Peta fgs lama (verbatim) — fallback bila native gagal. */
+    private fun legacyForegroundServiceMap(): Map<String, Boolean> {
         val out = mutableMapOf<String, Boolean>()
         for (slot in 1..10) out[SpaceRegistry.suffixForSlot(slot)] = false
         try {
@@ -751,6 +961,30 @@ class WatchdogGuardService : Service() {
     /** Pulihkan penghitung shed dari state file (best effort). */
     private fun restoreShedCounters() {
         try {
+            val packed = RustBridge.nativeGuardRestoreCounters(filesDir.absolutePath)
+            val obj = JSONObject(packed)
+            shedCount = obj.optInt("shed_count", 0)
+            lastShedMs = obj.optLong("last_shed_ms", 0L)
+            shedConfirmedCount = obj.optInt("shed_confirmed_count", 0)
+            shedRefusedCount = obj.optInt("shed_refused_count", 0)
+            reviveCount = obj.optInt("revive_count", 0)
+            lastReviveMs = obj.optLong("last_revive_ms", 0L)
+            val confirmed = obj.optJSONObject("last_confirmed_shed_ms")
+            if (confirmed != null) {
+                val keys = confirmed.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    lastConfirmedShedMsBySuffix[k] = confirmed.optLong(k, 0L)
+                }
+            }
+        } catch (t: Throwable) {
+            legacyRestoreShedCounters()
+        }
+    }
+
+    /** Restore counter lama (verbatim) — fallback bila native gagal. */
+    private fun legacyRestoreShedCounters() {
+        try {
             val f = File(filesDir, GUARD_STATE_FILE)
             if (f.isFile) {
                 val obj = JSONObject(f.readText())
@@ -774,6 +1008,58 @@ class WatchdogGuardService : Service() {
             }
         } catch (_: Exception) {
         }
+    }
+
+    /** Proses -> JSON `[{"name","importance"}]` untuk Rust (guard). */
+    private fun procsJson(am: ActivityManager): String {
+        val arr = JSONArray()
+        try {
+            for (p in am.runningAppProcesses ?: emptyList()) {
+                arr.put(JSONObject().apply {
+                    put("name", p.processName)
+                    put("importance", p.importance)
+                })
+            }
+        } catch (_: Exception) {
+        }
+        return arr.toString()
+    }
+
+    /** Service berjalan -> JSON `[{"class_name","foreground"}]` untuk Rust. */
+    private fun servicesJson(): String {
+        val arr = JSONArray()
+        try {
+            val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            @Suppress("DEPRECATION")
+            val running = am.getRunningServices(Int.MAX_VALUE) ?: return arr.toString()
+            for (svc in running) {
+                arr.put(JSONObject().apply {
+                    put("class_name", svc.service.className)
+                    put("foreground", svc.foreground)
+                })
+            }
+        } catch (_: Exception) {
+        }
+        return arr.toString()
+    }
+
+    /** Antrean revive -> JSON `[slot]` terurut. */
+    private fun reviveQueueJson(): String {
+        val arr = JSONArray()
+        for (slot in reviveQueue.sorted()) arr.put(slot)
+        return arr.toString()
+    }
+
+    /** Watermark konfirmasi shed -> JSON `{"<suffix>": <ms>}`. */
+    private fun watermarkJson(): String {
+        val obj = JSONObject()
+        for ((suffix, ms) in lastConfirmedShedMsBySuffix) obj.put(suffix, ms)
+        return obj.toString()
+    }
+
+    /** Peta fgs -> JSON object. */
+    private fun fgsJson(): String {
+        return JSONObject(foregroundServiceMap()).toString()
     }
 
     override fun onDestroy() {
