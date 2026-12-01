@@ -4357,6 +4357,1104 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherDisplayUrl(
     new_jstring(&mut env, ui_launcher::display_url(&url))
 }
 
+// ---- Fase 7: orchestrator / api_dispatch / bridge ----
+
+use profile_core::{api_dispatch, bridge, orchestrator};
+
+// ---- orchestrator ----
+
+/// JNI: `RustBridge.nativeOrchPromptDiagnose(decision, labels, has_files, tries_left)` — `orchestrator::prompt_diagnose`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchPromptDiagnose(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, labels: JString, has_files: jboolean, tries_left: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let Some(labels) = get_string(&mut env, &labels) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::prompt_diagnose(&decision, &labels, has_files != 0, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchPromptFill(code, detail)` — `orchestrator::prompt_fill`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchPromptFill(
+    mut env: JNIEnv,
+    _class: JClass,
+    code: JString, detail: JString,
+) -> jstring {
+    let Some(code) = get_string(&mut env, &code) else {
+        return std::ptr::null_mut();
+    };
+    let Some(detail) = get_string(&mut env, &detail) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::prompt_fill(&code, &detail);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchPromptFillVerify(code, detail)` — `orchestrator::prompt_fill_verify`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchPromptFillVerify(
+    mut env: JNIEnv,
+    _class: JClass,
+    code: JString, detail: JString,
+) -> jstring {
+    let Some(code) = get_string(&mut env, &code) else {
+        return std::ptr::null_mut();
+    };
+    let Some(detail) = get_string(&mut env, &detail) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::prompt_fill_verify(&code, &detail);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchPromptSend(code)` — `orchestrator::prompt_send`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchPromptSend(
+    mut env: JNIEnv,
+    _class: JClass,
+    code: JString,
+) -> jstring {
+    let Some(code) = get_string(&mut env, &code) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::prompt_send(&code);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchPromptVerifySend(decision, tries_left)` — `orchestrator::prompt_verify_send`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchPromptVerifySend(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, tries_left: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::prompt_verify_send(&decision, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsDiagnose(decision, ta_labels, model_text, url_path, tries_left, cycles)` — `orchestrator::tts_diagnose`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsDiagnose(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, ta_labels: JString, model_text: JString, url_path: JString, tries_left: jlong, cycles: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let Some(ta_labels) = get_string(&mut env, &ta_labels) else {
+        return std::ptr::null_mut();
+    };
+    let Some(model_text) = get_string(&mut env, &model_text) else {
+        return std::ptr::null_mut();
+    };
+    let Some(url_path) = get_string(&mut env, &url_path) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_diagnose(&decision, &ta_labels, &model_text, &url_path, tries_left, cycles);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsModelFlow(clean)` — `orchestrator::tts_model_flow`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsModelFlow(
+    mut env: JNIEnv,
+    _class: JClass,
+    clean: JString,
+) -> jstring {
+    let Some(clean) = get_string(&mut env, &clean) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_model_flow(&clean);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsPickModelCard(picked)` — `orchestrator::tts_pick_model_card`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsPickModelCard(
+    mut env: JNIEnv,
+    _class: JClass,
+    picked: JString,
+) -> jstring {
+    let Some(picked) = get_string(&mut env, &picked) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_pick_model_card(&picked);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsPickModelEntry(picked, want)` — `orchestrator::tts_pick_model_entry`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsPickModelEntry(
+    mut env: JNIEnv,
+    _class: JClass,
+    picked: JString, want: JString,
+) -> jstring {
+    let Some(picked) = get_string(&mut env, &picked) else {
+        return std::ptr::null_mut();
+    };
+    let Some(want) = get_string(&mut env, &want) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_pick_model_entry(&picked, &want);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsCreateDialog(valid, label, cx, cy, attempts)` — `orchestrator::tts_create_dialog`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsCreateDialog(
+    mut env: JNIEnv,
+    _class: JClass,
+    valid: jboolean, label: JString, cx: jlong, cy: jlong, attempts: jlong,
+) -> jstring {
+    let Some(label) = get_string(&mut env, &label) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_create_dialog(valid != 0, &label, cx, cy, attempts);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleLabel(label, probe)` — `orchestrator::tts_style_label`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleLabel(
+    mut env: JNIEnv,
+    _class: JClass,
+    label: JString, probe: JString,
+) -> jstring {
+    let Some(label) = get_string(&mut env, &label) else {
+        return std::ptr::null_mut();
+    };
+    let Some(probe) = get_string(&mut env, &probe) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_style_label(&label, &probe);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleButton(clean, tries_left)` — `orchestrator::tts_style_button`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleButton(
+    mut env: JNIEnv,
+    _class: JClass,
+    clean: JString, tries_left: jlong,
+) -> jstring {
+    let Some(clean) = get_string(&mut env, &clean) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_style_button(&clean, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleFieldFound(clean, tries_left, attempt)` — `orchestrator::tts_style_field_found`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleFieldFound(
+    mut env: JNIEnv,
+    _class: JClass,
+    clean: JString, tries_left: jlong, attempt: jlong,
+) -> jstring {
+    let Some(clean) = get_string(&mut env, &clean) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_style_field_found(&clean, tries_left, attempt);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleFillLen(len, attempt)` — `orchestrator::tts_style_fill_len`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleFillLen(
+    mut env: JNIEnv,
+    _class: JClass,
+    len: jlong, attempt: jlong,
+) -> jstring {
+    let out = orchestrator::tts_style_fill_len(len, attempt);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleVerify1(v1, probe)` — `orchestrator::tts_style_verify1`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleVerify1(
+    mut env: JNIEnv,
+    _class: JClass,
+    v1: JString, probe: JString,
+) -> jstring {
+    let Some(v1) = get_string(&mut env, &v1) else {
+        return std::ptr::null_mut();
+    };
+    let Some(probe) = get_string(&mut env, &probe) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_style_verify1(&v1, &probe);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleVerify2(label, probe, attempt)` — `orchestrator::tts_style_verify2`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleVerify2(
+    mut env: JNIEnv,
+    _class: JClass,
+    label: JString, probe: JString, attempt: jlong,
+) -> jstring {
+    let Some(label) = get_string(&mut env, &label) else {
+        return std::ptr::null_mut();
+    };
+    let Some(probe) = get_string(&mut env, &probe) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_style_verify2(&label, &probe, attempt);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleRetry(attempt)` — `orchestrator::tts_style_retry`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleRetry(
+    mut env: JNIEnv,
+    _class: JClass,
+    attempt: jlong,
+) -> jstring {
+    let out = orchestrator::tts_style_retry(attempt);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleMenuOpen(state, attempt)` — `orchestrator::tts_style_menu_open`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleMenuOpen(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString, attempt: jlong,
+) -> jstring {
+    let Some(state) = get_string(&mut env, &state) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_style_menu_open(&state, attempt);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsStyleMenuRecheck(state, attempt)` — `orchestrator::tts_style_menu_recheck`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsStyleMenuRecheck(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString, attempt: jlong,
+) -> jstring {
+    let Some(state) = get_string(&mut env, &state) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_style_menu_recheck(&state, attempt);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsSpeaker(clean)` — `orchestrator::tts_speaker`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsSpeaker(
+    mut env: JNIEnv,
+    _class: JClass,
+    clean: JString,
+) -> jstring {
+    let Some(clean) = get_string(&mut env, &clean) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_speaker(&clean);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsPickSpeaker(picked, want)` — `orchestrator::tts_pick_speaker`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsPickSpeaker(
+    mut env: JNIEnv,
+    _class: JClass,
+    picked: JString, want: JString,
+) -> jstring {
+    let Some(picked) = get_string(&mut env, &picked) else {
+        return std::ptr::null_mut();
+    };
+    let Some(want) = get_string(&mut env, &want) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_pick_speaker(&picked, &want);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsScript(len)` — `orchestrator::tts_script`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsScript(
+    mut env: JNIEnv,
+    _class: JClass,
+    len: jlong,
+) -> jstring {
+    let out = orchestrator::tts_script(len);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsRun(clean)` — `orchestrator::tts_run`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsRun(
+    mut env: JNIEnv,
+    _class: JClass,
+    clean: JString,
+) -> jstring {
+    let Some(clean) = get_string(&mut env, &clean) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_run(&clean);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsWaitDone(decision, tries_left)` — `orchestrator::tts_wait_done`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsWaitDone(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, tries_left: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_wait_done(&decision, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsDownload(valid, count, cx, cy)` — `orchestrator::tts_download`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    valid: jboolean, count: jlong, cx: jlong, cy: jlong,
+) -> jstring {
+    let out = orchestrator::tts_download(valid != 0, count, cx, cy);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsFreshFile(before_json, now_json)` — `orchestrator::tts_fresh_file`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsFreshFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    before_json: JString, now_json: JString,
+) -> jstring {
+    let Some(before_json) = get_string(&mut env, &before_json) else {
+        return std::ptr::null_mut();
+    };
+    let Some(now_json) = get_string(&mut env, &now_json) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_fresh_file(&before_json, &now_json);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsWaitFileGate(name, len, from_recorder, verdict, verdict_detail, style_attempt)` — `orchestrator::tts_wait_file_gate`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsWaitFileGate(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString, len: jlong, from_recorder: jboolean, verdict: JString, verdict_detail: JString, style_attempt: jlong,
+) -> jstring {
+    let Some(name) = get_string(&mut env, &name) else {
+        return std::ptr::null_mut();
+    };
+    let Some(verdict) = get_string(&mut env, &verdict) else {
+        return std::ptr::null_mut();
+    };
+    let Some(verdict_detail) = get_string(&mut env, &verdict_detail) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_wait_file_gate(&name, len, from_recorder != 0, &verdict, &verdict_detail, style_attempt);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsWaitFileNofresh(tries_left, fallback_active, direct_started, download_retried, download_info, candidates, blob_error)` — `orchestrator::tts_wait_file_nofresh`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsWaitFileNofresh(
+    mut env: JNIEnv,
+    _class: JClass,
+    tries_left: jlong, fallback_active: jboolean, direct_started: jboolean, download_retried: jboolean, download_info: JString, candidates: JString, blob_error: JString,
+) -> jstring {
+    let Some(download_info) = get_string(&mut env, &download_info) else {
+        return std::ptr::null_mut();
+    };
+    let Some(candidates) = get_string(&mut env, &candidates) else {
+        return std::ptr::null_mut();
+    };
+    let Some(blob_error) = get_string(&mut env, &blob_error) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_wait_file_nofresh(tries_left, fallback_active != 0, direct_started != 0, download_retried != 0, &download_info, &candidates, &blob_error);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioDashboardReady(ready, tries_left)` — `orchestrator::studio_dashboard_ready`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioDashboardReady(
+    mut env: JNIEnv,
+    _class: JClass,
+    ready: jboolean, tries_left: jlong,
+) -> jstring {
+    let out = orchestrator::studio_dashboard_ready(ready != 0, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioDashboardParsed(all_empty, empty_retried, channel, subs, top_n)` — `orchestrator::studio_dashboard_parsed`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioDashboardParsed(
+    mut env: JNIEnv,
+    _class: JClass,
+    all_empty: jboolean, empty_retried: jboolean, channel: JString, subs: JString, top_n: jlong,
+) -> jstring {
+    let Some(channel) = get_string(&mut env, &channel) else {
+        return std::ptr::null_mut();
+    };
+    let Some(subs) = get_string(&mut env, &subs) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_dashboard_parsed(all_empty != 0, empty_retried != 0, &channel, &subs, top_n);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioVideosBlank(tries_left)` — `orchestrator::studio_videos_blank`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioVideosBlank(
+    mut env: JNIEnv,
+    _class: JClass,
+    tries_left: jlong,
+) -> jstring {
+    let out = orchestrator::studio_videos_blank(tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioVideosDone(n)` — `orchestrator::studio_videos_done`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioVideosDone(
+    mut env: JNIEnv,
+    _class: JClass,
+    n: jlong,
+) -> jstring {
+    let out = orchestrator::studio_videos_done(n);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioUploadDiagnose(decision, tries_left)` — `orchestrator::studio_upload_diagnose`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioUploadDiagnose(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, tries_left: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_upload_diagnose(&decision, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioWaitDialog(decision, file_seen, chooser_served, tries_left)` — `orchestrator::studio_wait_dialog`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioWaitDialog(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, file_seen: jboolean, chooser_served: jboolean, tries_left: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_wait_dialog(&decision, file_seen != 0, chooser_served != 0, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioFillTitle(head_ok, has_desc, head60)` — `orchestrator::studio_fill_title`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioFillTitle(
+    mut env: JNIEnv,
+    _class: JClass,
+    head_ok: jboolean, has_desc: jboolean, head60: JString,
+) -> jstring {
+    let Some(head60) = get_string(&mut env, &head60) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_fill_title(head_ok != 0, has_desc != 0, &head60);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioFillDescription(head_ok, head60)` — `orchestrator::studio_fill_description`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioFillDescription(
+    mut env: JNIEnv,
+    _class: JClass,
+    head_ok: jboolean, head60: JString,
+) -> jstring {
+    let Some(head60) = get_string(&mut env, &head60) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_fill_description(head_ok != 0, &head60);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioPickAudience(part0)` — `orchestrator::studio_pick_audience`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioPickAudience(
+    mut env: JNIEnv,
+    _class: JClass,
+    part0: JString,
+) -> jstring {
+    let Some(part0) = get_string(&mut env, &part0) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_pick_audience(&part0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioProcessing(decision, pct, tries_left)` — `orchestrator::studio_processing`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioProcessing(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, pct: JString, tries_left: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let Some(pct) = get_string(&mut env, &pct) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_processing(&decision, &pct, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioNextEnabled(decision, step, tries_left)` — `orchestrator::studio_next_enabled`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioNextEnabled(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision: JString, step: JString, tries_left: jlong,
+) -> jstring {
+    let Some(decision) = get_string(&mut env, &decision) else {
+        return std::ptr::null_mut();
+    };
+    let Some(step) = get_string(&mut env, &step) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_next_enabled(&decision, &step, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioNextAfterClick(step)` — `orchestrator::studio_next_after_click`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioNextAfterClick(
+    mut env: JNIEnv,
+    _class: JClass,
+    step: JString,
+) -> jstring {
+    let Some(step) = get_string(&mut env, &step) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_next_after_click(&step);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioVisibility(part0, scheduled)` — `orchestrator::studio_visibility`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioVisibility(
+    mut env: JNIEnv,
+    _class: JClass,
+    part0: JString, scheduled: jboolean,
+) -> jstring {
+    let Some(part0) = get_string(&mut env, &part0) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_visibility(&part0, scheduled != 0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioScheduleDate(head_ok, date_val)` — `orchestrator::studio_schedule_date`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioScheduleDate(
+    mut env: JNIEnv,
+    _class: JClass,
+    head_ok: jboolean, date_val: JString,
+) -> jstring {
+    let Some(date_val) = get_string(&mut env, &date_val) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_schedule_date(head_ok != 0, &date_val);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioScheduleTime(time_val, time_part, lang)` — `orchestrator::studio_schedule_time`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioScheduleTime(
+    mut env: JNIEnv,
+    _class: JClass,
+    time_val: JString, time_part: JString, lang: JString,
+) -> jstring {
+    let Some(time_val) = get_string(&mut env, &time_val) else {
+        return std::ptr::null_mut();
+    };
+    let Some(time_part) = get_string(&mut env, &time_part) else {
+        return std::ptr::null_mut();
+    };
+    let Some(lang) = get_string(&mut env, &lang) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_schedule_time(&time_val, &time_part, &lang);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioScheduleTime12(time_val3, time12, hm)` — `orchestrator::studio_schedule_time12`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioScheduleTime12(
+    mut env: JNIEnv,
+    _class: JClass,
+    time_val3: JString, time12: JString, hm: JString,
+) -> jstring {
+    let Some(time_val3) = get_string(&mut env, &time_val3) else {
+        return std::ptr::null_mut();
+    };
+    let Some(time12) = get_string(&mut env, &time12) else {
+        return std::ptr::null_mut();
+    };
+    let Some(hm) = get_string(&mut env, &hm) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_schedule_time12(&time_val3, &time12, &hm);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioVerifyCheckPage(has_videos, tries_left)` — `orchestrator::studio_verify_check_page`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioVerifyCheckPage(
+    mut env: JNIEnv,
+    _class: JClass,
+    has_videos: jboolean, tries_left: jlong,
+) -> jstring {
+    let out = orchestrator::studio_verify_check_page(has_videos != 0, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioVerifyUploadCheck(found, tries_left, scheduled, title)` — `orchestrator::studio_verify_upload_check`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioVerifyUploadCheck(
+    mut env: JNIEnv,
+    _class: JClass,
+    found: jboolean, tries_left: jlong, scheduled: jboolean, title: JString,
+) -> jstring {
+    let Some(title) = get_string(&mut env, &title) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::studio_verify_upload_check(found != 0, tries_left, scheduled != 0, &title);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioVerifyUploadRoute(has_channel, current_is_url, current_has_videos)` — `orchestrator::studio_verify_upload_route`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioVerifyUploadRoute(
+    mut env: JNIEnv,
+    _class: JClass,
+    has_channel: jboolean, current_is_url: jboolean, current_has_videos: jboolean,
+) -> jstring {
+    let out = orchestrator::studio_verify_upload_route(has_channel != 0, current_is_url != 0, current_has_videos != 0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioGoContentHref(ok)` — `orchestrator::studio_go_content_href`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioGoContentHref(
+    mut env: JNIEnv,
+    _class: JClass,
+    ok: jboolean,
+) -> jstring {
+    let out = orchestrator::studio_go_content_href(ok != 0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchStudioSelectFiles(valid, tx, ty)` — `orchestrator::studio_select_files`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchStudioSelectFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    valid: jboolean, tx: jlong, ty: jlong,
+) -> jstring {
+    let out = orchestrator::studio_select_files(valid != 0, tx, ty);
+    new_jstring(&mut env, &out)
+}
+
+// ---- api_dispatch ----
+
+/// JNI: `RustBridge.nativeApiDispatchRouteId(method, path)` — `api_dispatch::route_id`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDispatchRouteId(
+    mut env: JNIEnv,
+    _class: JClass,
+    method: JString, path: JString,
+) -> jstring {
+    let Some(method) = get_string(&mut env, &method) else {
+        return std::ptr::null_mut();
+    };
+    let Some(path) = get_string(&mut env, &path) else {
+        return std::ptr::null_mut();
+    };
+    let out = api_dispatch::route_id(&method, &path);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeApiDispatchDownloadHead(mime, disposition, size)` — `api_dispatch::download_head`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDispatchDownloadHead(
+    mut env: JNIEnv,
+    _class: JClass,
+    mime: JString, disposition: JString, size: jlong,
+) -> jstring {
+    let Some(mime) = get_string(&mut env, &mime) else {
+        return std::ptr::null_mut();
+    };
+    let Some(disposition) = get_string(&mut env, &disposition) else {
+        return std::ptr::null_mut();
+    };
+    let out = api_dispatch::download_head(&mime, &disposition, size);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeApiDispatchDownloadDisposition(ascii_name, encoded_name)` — `api_dispatch::download_disposition`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDispatchDownloadDisposition(
+    mut env: JNIEnv,
+    _class: JClass,
+    ascii_name: JString, encoded_name: JString,
+) -> jstring {
+    let Some(ascii_name) = get_string(&mut env, &ascii_name) else {
+        return std::ptr::null_mut();
+    };
+    let Some(encoded_name) = get_string(&mut env, &encoded_name) else {
+        return std::ptr::null_mut();
+    };
+    let out = api_dispatch::download_disposition(&ascii_name, &encoded_name);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeApiDispatchDownloadFilenameAscii(safe_name)` — `api_dispatch::download_filename_ascii`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDispatchDownloadFilenameAscii(
+    mut env: JNIEnv,
+    _class: JClass,
+    safe_name: JString,
+) -> jstring {
+    let Some(safe_name) = get_string(&mut env, &safe_name) else {
+        return std::ptr::null_mut();
+    };
+    let out = api_dispatch::download_filename_ascii(&safe_name);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeApiDispatchDownloadFilenameEncoded(safe_name)` — `api_dispatch::download_filename_encoded`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiDispatchDownloadFilenameEncoded(
+    mut env: JNIEnv,
+    _class: JClass,
+    safe_name: JString,
+) -> jstring {
+    let Some(safe_name) = get_string(&mut env, &safe_name) else {
+        return std::ptr::null_mut();
+    };
+    let out = api_dispatch::download_filename_encoded(&safe_name);
+    new_jstring(&mut env, &out)
+}
+
+// ---- bridge ----
+
+/// JNI: `RustBridge.nativeBridgeIsTrapHost(host)` — `bridge::is_trap_host`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeIsTrapHost(
+    mut env: JNIEnv,
+    _class: JClass,
+    host: JString,
+) -> jboolean {
+    let Some(host) = get_string(&mut env, &host) else {
+        return 0;
+    };
+    bridge::is_trap_host(&host) as jboolean
+}
+
+/// JNI: `RustBridge.nativeBridgeUrlHost(url)` — `bridge::url_host`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeUrlHost(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let Some(url) = get_string(&mut env, &url) else {
+        return std::ptr::null_mut();
+    };
+    match bridge::url_host(&url) {
+        Some(s) => new_jstring(&mut env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeBridgeOriginAllowed(current_url, home_url)` — `bridge::bridge_origin_allowed`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeOriginAllowed(
+    mut env: JNIEnv,
+    _class: JClass,
+    current_url: JString, home_url: JString,
+) -> jboolean {
+    let Some(current_url) = get_string(&mut env, &current_url) else {
+        return 0;
+    };
+    let Some(home_url) = get_string(&mut env, &home_url) else {
+        return 0;
+    };
+    bridge::bridge_origin_allowed(&current_url, &home_url) as jboolean
+}
+
+/// JNI: `RustBridge.nativeBridgePopupHostAllowed(url, home_url)` — `bridge::popup_host_allowed`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgePopupHostAllowed(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString, home_url: JString,
+) -> jboolean {
+    let Some(url) = get_string(&mut env, &url) else {
+        return 0;
+    };
+    let Some(home_url) = get_string(&mut env, &home_url) else {
+        return 0;
+    };
+    bridge::popup_host_allowed(&url, &home_url) as jboolean
+}
+
+/// JNI: `RustBridge.nativeBridgeNonceValid(nonce, expected)` — `bridge::bridge_nonce_valid`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeNonceValid(
+    mut env: JNIEnv,
+    _class: JClass,
+    nonce: JString, expected: JString,
+) -> jboolean {
+    let Some(nonce) = get_string(&mut env, &nonce) else {
+        return 0;
+    };
+    let Some(expected) = get_string(&mut env, &expected) else {
+        return 0;
+    };
+    bridge::bridge_nonce_valid(&nonce, &expected) as jboolean
+}
+
+/// JNI: `RustBridge.nativeBridgeTtsWatchdogState(pending, running, fired, fallback_deadline_ms, now_ms, start_ms, editor_found)` — `bridge::tts_watchdog_state`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeTtsWatchdogState(
+    mut env: JNIEnv,
+    _class: JClass,
+    pending: jboolean, running: jboolean, fired: jboolean, fallback_deadline_ms: jlong, now_ms: jlong, start_ms: jlong, editor_found: jboolean,
+) -> jstring {
+    let out = bridge::tts_watchdog_state(pending != 0, running != 0, fired != 0, fallback_deadline_ms, now_ms, start_ms, editor_found != 0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeTtsWatchdogTimeoutText(editor_found, url)` — `bridge::tts_watchdog_timeout_text`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeTtsWatchdogTimeoutText(
+    mut env: JNIEnv,
+    _class: JClass,
+    editor_found: jboolean, url: JString,
+) -> jstring {
+    let Some(url) = get_string(&mut env, &url) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::tts_watchdog_timeout_text(editor_found != 0, &url);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeStatusJson(status, detail, now_ms)` — `bridge::status_json`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeStatusJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    status: JString, detail: JString, now_ms: jlong,
+) -> jstring {
+    let Some(status) = get_string(&mut env, &status) else {
+        return std::ptr::null_mut();
+    };
+    let Some(detail) = get_string(&mut env, &detail) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::status_json(&status, &detail, now_ms);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeStudioStatusJson(status, detail, now_ms, action, data_json)` — `bridge::studio_status_json`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeStudioStatusJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    status: JString, detail: JString, now_ms: jlong, action: JString, data_json: JString,
+) -> jstring {
+    let Some(status) = get_string(&mut env, &status) else {
+        return std::ptr::null_mut();
+    };
+    let Some(detail) = get_string(&mut env, &detail) else {
+        return std::ptr::null_mut();
+    };
+    let Some(action) = get_string(&mut env, &action) else {
+        return std::ptr::null_mut();
+    };
+    let data_json = get_string_nullable(&mut env, &data_json);
+    let out = bridge::studio_status_json(&status, &detail, now_ms, &action, data_json.as_deref());
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeStudioConsumeValidate(action, file_name, file_exists, title)` — `bridge::studio_consume_validate`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeStudioConsumeValidate(
+    mut env: JNIEnv,
+    _class: JClass,
+    action: JString, file_name: JString, file_exists: jboolean, title: JString,
+) -> jstring {
+    let Some(action) = get_string(&mut env, &action) else {
+        return std::ptr::null_mut();
+    };
+    let file_name = get_string_nullable(&mut env, &file_name);
+    let title = get_string_nullable(&mut env, &title);
+    let out = bridge::studio_consume_validate(&action, file_name.as_deref(), file_exists != 0, title.as_deref());
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeStudioMaybeRun(host, action, running)` — `bridge::studio_maybe_run`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeStudioMaybeRun(
+    mut env: JNIEnv,
+    _class: JClass,
+    host: JString, action: JString, running: jboolean,
+) -> jstring {
+    let host = get_string_nullable(&mut env, &host);
+    let action = get_string_nullable(&mut env, &action);
+    let out = bridge::studio_maybe_run(host.as_deref(), action.as_deref(), running != 0);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeParseLiveStatus(text)` — `bridge::parse_live_status`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeParseLiveStatus(
+    mut env: JNIEnv,
+    _class: JClass,
+    text: JString,
+) -> jstring {
+    let Some(text) = get_string(&mut env, &text) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::parse_live_status(&text);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeLiveSpaceSuffixes(package_name, names_json)` — `bridge::live_space_suffixes`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeLiveSpaceSuffixes(
+    mut env: JNIEnv,
+    _class: JClass,
+    package_name: JString, names_json: JString,
+) -> jstring {
+    let Some(package_name) = get_string(&mut env, &package_name) else {
+        return std::ptr::null_mut();
+    };
+    let Some(names_json) = get_string(&mut env, &names_json) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::live_space_suffixes(&package_name, &names_json);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeGuardRevivePlan(decision_json)` — `bridge::guard_revive_plan`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeGuardRevivePlan(
+    mut env: JNIEnv,
+    _class: JClass,
+    decision_json: JString,
+) -> jstring {
+    let Some(decision_json) = get_string(&mut env, &decision_json) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::guard_revive_plan(&decision_json);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeGuardParseFgs(json, suffix_csv)` — `bridge::guard_parse_fgs`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeGuardParseFgs(
+    mut env: JNIEnv,
+    _class: JClass,
+    json: JString, suffix_csv: JString,
+) -> jstring {
+    let Some(json) = get_string(&mut env, &json) else {
+        return std::ptr::null_mut();
+    };
+    let Some(suffix_csv) = get_string(&mut env, &suffix_csv) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::guard_parse_fgs(&json, &suffix_csv);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeGuardConsumeResult(packed)` — `bridge::guard_consume_result`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeGuardConsumeResult(
+    mut env: JNIEnv,
+    _class: JClass,
+    packed: JString,
+) -> jstring {
+    let Some(packed) = get_string(&mut env, &packed) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::guard_consume_result(&packed);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeGuardRestoreResult(packed)` — `bridge::guard_restore_result`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeGuardRestoreResult(
+    mut env: JNIEnv,
+    _class: JClass,
+    packed: JString,
+) -> jstring {
+    let Some(packed) = get_string(&mut env, &packed) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::guard_restore_result(&packed);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeBridgeGuardLastActivity(status_text, thumb_ms)` — `bridge::guard_last_activity`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeGuardLastActivity(
+    mut env: JNIEnv,
+    _class: JClass,
+    status_text: JString, thumb_ms: jlong,
+) -> jlong {
+    let status_text = get_string_nullable(&mut env, &status_text);
+    bridge::guard_last_activity(status_text.as_deref(), thumb_ms)
+}
+
+/// JNI: `RustBridge.nativeBridgeSnapshotPageJson(snap_json, space_name, now_ms)` — `bridge::snapshot_page_json`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBridgeSnapshotPageJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    snap_json: JString, space_name: JString, now_ms: jlong,
+) -> jstring {
+    let Some(snap_json) = get_string(&mut env, &snap_json) else {
+        return std::ptr::null_mut();
+    };
+    let Some(space_name) = get_string(&mut env, &space_name) else {
+        return std::ptr::null_mut();
+    };
+    let out = bridge::snapshot_page_json(&snap_json, &space_name, now_ms);
+    new_jstring(&mut env, &out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

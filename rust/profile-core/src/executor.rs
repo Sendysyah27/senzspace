@@ -1085,6 +1085,26 @@ mod tests {
     }
 
     #[test]
+    fn fallback_duration_parse_batas() {
+        // Batas cap: 270 dtk tepat 300.000 (tidak di-cap), 271 di-cap.
+        assert_eq!(fallback_wait_ms(270), 300_000);
+        assert_eq!(fallback_wait_ms(271), 300_000);
+        // Durasi negatif: aritmetika murni, tanpa penjaga lantai
+        // (durasi datang dari JS yang sudah divalidasi Kotlin).
+        assert_eq!(fallback_wait_ms(-30), 0);
+        assert_eq!(fallback_wait_ms(-31), -1000);
+        assert_eq!(fallback_wait_ms(0), 30_000);
+        // Parse: kosong/spasi/desimal/overflow -> default 60.
+        assert_eq!(parse_fallback_duration(""), 60);
+        assert_eq!(parse_fallback_duration(" 72"), 60);
+        assert_eq!(parse_fallback_duration("72.5"), 60);
+        assert_eq!(parse_fallback_duration("99999999999999999999"), 60);
+        // Negatif lolos parse (bukan urusan parser).
+        assert_eq!(parse_fallback_duration("-5"), -5);
+        assert_eq!(parse_fallback_duration("+72"), 72);
+    }
+
+    #[test]
     fn watchdog_budget() {
         assert_eq!(tts_watchdog_budget_ms(true), 600_000);
         assert_eq!(tts_watchdog_budget_ms(false), 180_000);

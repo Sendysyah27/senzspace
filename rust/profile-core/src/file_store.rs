@@ -950,4 +950,59 @@ mod tests {
         assert!(is_previewable("a.mp4"));
         assert!(!is_previewable("a.zip"));
     }
+
+    #[test]
+    fn format_size_format_date_mime_batas() {
+        // Batas unit: 1023 B, 1024 = 1.0 KB, 1 MB - 1 tetap KB
+        // (1023.999 -> "1024.0" sesudah pembulatan 1 desimal), 1 MB, 1 GB.
+        assert_eq!(format_size(0, '.'), "0 B");
+        assert_eq!(format_size(1023, '.'), "1023 B");
+        assert_eq!(format_size(1024, '.'), "1.0 KB");
+        assert_eq!(format_size(1024 * 1024 - 1, '.'), "1024.0 KB");
+        assert_eq!(format_size(1024 * 1024, '.'), "1.0 MB");
+        assert_eq!(format_size(1024 * 1024 * 1024, '.'), "1.00 GB");
+        assert_eq!(format_size(1536 * 1024 * 1024, '.'), "1.50 GB");
+        // Negatif: cabang "< 1024" tanpa penjaga khusus.
+        assert_eq!(format_size(-5, '.'), "-5 B");
+        // Tanggal: epoch, sebelum epoch, kabisat, ganti tahun, offset negatif.
+        assert_eq!(format_date(0, 0), "01 Jan 00:00");
+        assert_eq!(format_date(-1, 0), "31 Des 23:59");
+        assert_eq!(format_date(1709208000000, 0), "29 Feb 12:00");
+        assert_eq!(format_date(1709208000000, 420), "29 Feb 19:00");
+        assert_eq!(format_date(1798759800000, 60), "01 Jan 00:30");
+        assert_eq!(format_date(1796085000000, -60), "30 Nov 23:30");
+        // Mime: tanpa ekstensi, titik di akhir, dotfile, huruf besar.
+        assert_eq!(mime_type("README"), "application/octet-stream");
+        assert_eq!(mime_type("a."), "application/octet-stream");
+        assert_eq!(mime_type(".mp4"), "video/mp4");
+        assert_eq!(mime_type("A.MP4"), "video/mp4");
+        assert_eq!(mime_type("a.TAR.GZ"), "application/gzip");
+        // Ekstensi/nama: multi-titik, titik di akhir.
+        assert_eq!(extension("a.b.c"), "c");
+        assert_eq!(name_without_extension("a.b.c"), "a.b");
+        assert_eq!(extension("a."), "");
+        assert_eq!(name_without_extension("a."), "a");
+        // Ikon + preview: huruf besar, srt/html, m4a.
+        assert_eq!(icon_category("A.PNG"), "image");
+        assert_eq!(icon_category("a.MP3"), "audio");
+        assert_eq!(icon_category("a.srt"), "code");
+        assert_eq!(icon_category("a.html"), "code");
+        assert_eq!(icon_category("a.7z"), "archive");
+        assert!(is_previewable("a.md"));
+        assert!(is_previewable("a.srt"));
+        assert!(is_previewable("A.JPG"));
+        assert!(!is_previewable("a.pdf"));
+        assert!(!is_previewable("a.mp3"));
+        // is_safe: "." saja ditolak; "..a" ditolak (".." di mana saja);
+        // NUL ditolak; NBSP saja LOLOS (bukan blank Java).
+        assert!(!is_safe_file_name("."));
+        assert!(!is_safe_file_name("..a"));
+        assert!(!is_safe_file_name("a\u{0000}b"));
+        assert!(is_safe_file_name("\u{00a0}"));
+        // sanitize: "." -> "file"; spasi ujung dipangkas; 4 titik
+        // -> 2 pasang "__" (replace tidak tumpang-tindih).
+        assert_eq!(sanitize_file_name("."), "file");
+        assert_eq!(sanitize_file_name("  a.mp4  "), "a.mp4");
+        assert_eq!(sanitize_file_name("a....b"), "a____b");
+    }
 }

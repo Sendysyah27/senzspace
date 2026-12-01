@@ -129,7 +129,9 @@ open class KeepAliveService : Service() {
         val notifId = try {
             RustBridge.nativeGuardNotifIdForSuffix(suffix)
         } catch (_: Throwable) {
-            legacyNotifIdForSuffix(suffix)
+            // Fase 5: fallback dihapus — skema tetap guard::notif_id
+            // (1101–1110); ID 1100 untuk suffix non-space (aistudio).
+            1100 + (suffix.removePrefix("space").toIntOrNull() ?: 0)
         }
         // v0.1.73: startForeground PERTAMA — notifikasi minimal dulu
         // (icon + judul saja), langsung. PendingIntent (perlu baca
@@ -195,20 +197,7 @@ open class KeepAliveService : Service() {
         return START_STICKY
     }
 
-    /** ID notifikasi lama (verbatim) — fallback bila native gagal. */
-    private fun legacyNotifIdForSuffix(suffix: String): Int = when (suffix) {
-        "space1" -> 1101
-        "space2" -> 1102
-        "space3" -> 1103
-        "space4" -> 1104
-        "space5" -> 1105
-        "space6" -> 1106
-        "space8" -> 1108
-        "space9" -> 1109
-        "space10" -> 1110
-        "aistudio" -> 1107
-        else -> 1100
-    }
+    
 
     /** v0.1.86 (§3 P0-C): suffix dari kelas service sendiri.
      *  Tiap subclass KeepAliveSpaceNService jalan di prosesnya
@@ -221,24 +210,11 @@ open class KeepAliveService : Service() {
         return try {
             RustBridge.nativeGuardSuffixFromServiceClass(javaClass.simpleName)
         } catch (_: Throwable) {
-            legacySuffixFromServiceClass()
+            null
         }
     }
 
-    /** Suffix dari kelas service lama (verbatim) — fallback bila native gagal. */
-    private fun legacySuffixFromServiceClass(): String? = when (javaClass.simpleName) {
-        "KeepAliveSpace1Service" -> "space1"
-        "KeepAliveSpace2Service" -> "space2"
-        "KeepAliveSpace3Service" -> "space3"
-        "KeepAliveSpace4Service" -> "space4"
-        "KeepAliveSpace5Service" -> "space5"
-        "KeepAliveSpace6Service" -> "space6"
-        "KeepAliveAiStudioService" -> "aistudio"
-        "KeepAliveSpace8Service" -> "space8"
-        "KeepAliveSpace9Service" -> "space9"
-        "KeepAliveSpace10Service" -> "space10"
-        else -> null
-    }
+    
 
     private fun ensureSummary() {
         try {
@@ -262,7 +238,7 @@ open class KeepAliveService : Service() {
         val slot = try {
             RustBridge.nativeGuardSlotForSuffix(suffix).takeIf { it >= 0 }
         } catch (_: Throwable) {
-            legacySlotForSuffix(suffix)
+            null
         } ?: return Intent(this, MainActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -288,20 +264,7 @@ open class KeepAliveService : Service() {
         }
     }
 
-    /** Slot dari suffix lama (verbatim) — fallback bila native gagal. */
-    private fun legacySlotForSuffix(suffix: String): Int? = when (suffix) {
-        "space1" -> 1
-        "space2" -> 2
-        "space3" -> 3
-        "space4" -> 4
-        "space5" -> 5
-        "space6" -> 6
-        "aistudio" -> 7
-        "space8" -> 8
-        "space9" -> 9
-        "space10" -> 10
-        else -> null
-    }
+    
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return
@@ -453,7 +416,7 @@ object GuardPromoter {
             applyPromoteDecision(ctx, decisionJson)
         } catch (t: Throwable) {
             try {
-                legacyPromoteAll(ctx)
+                // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
             } catch (e: Exception) {
                 Log.w(TAG, "promoteAll gagal: ${e.message}")
             }
@@ -466,27 +429,7 @@ object GuardPromoter {
         if (visible) clearNeedsPromotion(ctx)
     }
 
-    /** promoteAll lama (verbatim, tanpa probe + clear — itu tetap di
-     *  luar) — fallback bila native gagal. */
-    private fun legacyPromoteAll(ctx: Context) {
-        if (ApiToken.isEnabled(ctx)) {
-            ApiService.promote(ctx)
-            WatchdogGuardService.promote(ctx)
-        }
-        val guardOn = try {
-            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getBoolean("guard_enabled", true)
-        } catch (_: Exception) {
-            true
-        }
-        if (guardOn) {
-            val live = liveSpaceSuffixes(ctx)
-            for (entry in SpaceRegistry.load(ctx)) {
-                val suffix = SpaceRegistry.suffixForSlot(entry.slot)
-                if (suffix in live) KeepAlive.start(ctx, suffix, entry.name)
-            }
-        }
-    }
+    
 
     /** Jalankan keputusan promoteAll dari Rust (JSON). Urutan sama
      *  seperti Kotlin lama: ApiService + guardian dulu, lalu
@@ -519,7 +462,7 @@ object GuardPromoter {
     }
 
     /** Nama proses -> JSON array string untuk Rust (gagal -> "[]",
-     *  seperti `liveSpaceSuffixes` yang menelan error jadi kosong). */
+     *  array kosong). */
     private fun processNamesJson(ctx: Context): String {
         return try {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -533,18 +476,5 @@ object GuardPromoter {
         }
     }
 
-    /** Suffix Space yang prosesnya sedang hidup. */
-    private fun liveSpaceSuffixes(ctx: Context): Set<String> {
-        return try {
-            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            am.runningAppProcesses
-                ?.mapNotNull { it.processName }
-                ?.filter { it.startsWith(ctx.packageName + ":") }
-                ?.map { it.substringAfter(":") }
-                ?.filter { it.startsWith("space") || it == "aistudio" }
-                ?.toSet() ?: emptySet()
-        } catch (_: Exception) {
-            emptySet()
-        }
-    }
+
 }

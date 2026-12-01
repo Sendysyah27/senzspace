@@ -33,23 +33,11 @@ object SpacePickerDialog {
             val parts = packed.split("|", limit = 2)
             parts[0] to parts[1]
         } catch (t: Throwable) {
-            legacyStatusOf(ctx, entry)
+            Pair("Belum login", "#8A94A6")
         }
     }
 
-    /** Implementasi lama statusOf (verbatim, fase 6) — fallback bila
-     *  Rust gagal. */
-    private fun legacyStatusOf(ctx: Context, entry: SpaceRegistry.SpaceEntry): Pair<String, String> {
-        val suffix = SpaceRegistry.suffixForSlot(entry.slot)
-        val limit = SpaceStatus.readLimit(ctx, suffix)
-        if (limit != null) {
-            return if (limit == "LIMIT") "Limit" to "#FBBF24"
-            else "Limit • $limit" to "#FBBF24"
-        }
-        if (LiveFreeze.isFrozen(ctx, suffix)) return "Beku" to "#8A94A6"
-        if (SpaceStatus.readLogin(ctx, suffix)) return "Aktif" to "#34D399"
-        return "Belum login" to "#8A94A6"
-    }
+    
 
     /** LIVE (v0.1.33): Space dianggap live bila thumbnail-nya segar
      *  (< 60 dtk, sama seperti LIVE_FRESH_SEC di Beranda) dan tidak
@@ -65,19 +53,11 @@ object SpacePickerDialog {
             val ageMs = System.currentTimeMillis() - f.lastModified()
             RustBridge.nativeUiLauncherPickerIsLive(frozen, ageMs)
         } catch (t: Throwable) {
-            legacyIsLive(ctx, suffix)
+            false
         }
     }
 
-    /** Implementasi lama isLive (verbatim, fase 6) — fallback bila
-     *  Rust gagal. */
-    private fun legacyIsLive(ctx: Context, suffix: String): Boolean {
-        if (LiveFreeze.isFrozen(ctx, suffix)) return false
-        val f = FileStore.liveThumbFile(ctx, suffix)
-        if (!f.exists()) return false
-        val ageMs = System.currentTimeMillis() - f.lastModified()
-        return ageMs in 0 until 60_000
-    }
+    
 
     /** Saring daftar ke Space LIVE saja (di luar excludeSuffix).
      *  Bila tidak ada yang live, kembalikan daftar asal (fallback) —
@@ -105,23 +85,11 @@ object SpacePickerDialog {
             out.split(",").filter { it.isNotEmpty() }
                 .mapNotNull { bySlot[it.toInt()] }
         } catch (t: Throwable) {
-            legacyLiveOnly(ctx, spaces, excludeSuffix)
+            emptyList()
         }
     }
 
-    /** Implementasi lama liveOnly (verbatim, fase 6) — fallback bila
-     *  Rust gagal. */
-    private fun legacyLiveOnly(
-        ctx: Context,
-        spaces: List<SpaceRegistry.SpaceEntry>,
-        excludeSuffix: String?
-    ): List<SpaceRegistry.SpaceEntry> {
-        val live = spaces.filter {
-            val s = SpaceRegistry.suffixForSlot(it.slot)
-            s != excludeSuffix && isLive(ctx, s)
-        }
-        return if (live.isNotEmpty()) live else spaces
-    }
+    
 
     fun show(
         ctx: Context,

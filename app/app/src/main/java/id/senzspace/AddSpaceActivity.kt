@@ -188,7 +188,7 @@ class AddSpaceActivity : AppCompatActivity() {
                 val parts = packed.split("|", limit = 2)
                 if (parts[0] == "ok") parts[1] to null else null to parts[1]
             } catch (t: Throwable) {
-                legacyValidate(name, selectedSite, customUrl)
+                null to "Rust tidak tersedia"
             }
             val url = validated.first
             val err = validated.second
@@ -215,25 +215,7 @@ class AddSpaceActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    /** Validasi nama + URL tambah Space — implementasi lama
-     *  (verbatim, fase 6) — fallback bila Rust gagal. Balik
-     *  (url, null) bila valid, (null, pesan) bila tidak. */
-    private fun legacyValidate(
-        name: String,
-        selectedSite: String,
-        customUrl: String
-    ): Pair<String?, String?> {
-        if (name.isEmpty()) return null to "Isi nama Space dulu"
-        var url = selectedSite
-        if (url.isEmpty()) {
-            url = customUrl
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                url = "https://$url"
-            }
-            if (url == "https://") return null to "Isi alamat situs dulu"
-        }
-        return url to null
-    }
+    
 
     private fun label(text: String): TextView {
         return TextView(this).apply {

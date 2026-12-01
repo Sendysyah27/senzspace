@@ -97,18 +97,11 @@ class FileManagerActivity : AppCompatActivity() {
         return try {
             RustBridge.nativeUiFilesSortLabel(sortMode)
         } catch (t: Throwable) {
-            legacySortLabel()
+            ""
         }
     }
 
-    /** Implementasi lama sortLabel (verbatim, fase 6). */
-    private fun legacySortLabel(): String = when (sortMode) {
-        "name" -> "Nama A–Z"
-        "date_asc" -> "Terlama"
-        "size_desc" -> "Terbesar"
-        "type" -> "Tipe file"
-        else -> "Terbaru"
-    }
+    
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -418,7 +411,7 @@ class FileManagerActivity : AppCompatActivity() {
                 selected.size.toLong(), pathStack.size.toLong()
             )
         } catch (t: Throwable) {
-            legacyBackAction()
+            "back"
         }
         when (action) {
             "clear" -> clearSelection()
@@ -427,14 +420,7 @@ class FileManagerActivity : AppCompatActivity() {
         }
     }
 
-    /** Implementasi lama onBackPressed (verbatim, fase 6). */
-    private fun legacyBackAction(): String {
-        return when {
-            selected.isNotEmpty() -> "clear"
-            pathStack.isNotEmpty() -> "up"
-            else -> "back"
-        }
-    }
+    
 
     private fun goUp() {
         if (pathStack.isNotEmpty()) {
@@ -612,7 +598,7 @@ class FileManagerActivity : AppCompatActivity() {
      *  Fase 6: saring + urut diputuskan Rust (ui_files::visible_order)
      *  — entri dipack "nama|is_dir|size|mtime" per baris, balik indeks
      *  dipisah koma. Nama ber-'|' / berbaris-baru tidak bisa dipack
-     *  aman — fallback legacy. */
+     *  aman — nama itu dipisah sebelum pack. */
     private fun visibleEntries(dir: File): List<File> {
         return try {
             val all = FileStore.listEntries(dir)
@@ -627,28 +613,11 @@ class FileManagerActivity : AppCompatActivity() {
             )
             order.split(",").filter { it.isNotEmpty() }.map { all[it.toInt()] }
         } catch (t: Throwable) {
-            legacyVisibleEntries(dir)
+            emptyList()
         }
     }
 
-    /** Implementasi lama visibleEntries (verbatim, fase 6). */
-    private fun legacyVisibleEntries(dir: File): List<File> {
-        val all = FileStore.listEntries(dir)
-            .filter { showHidden || !it.name.startsWith(".") }
-        val filtered = if (query.isBlank()) all
-            else all.filter { it.name.contains(query, ignoreCase = true) }
-        val folders = filtered.filter { it.isDirectory }
-            .sortedBy { it.name.lowercase() }
-        val files = filtered.filter { it.isFile }
-        val sortedFiles = when (sortMode) {
-            "name" -> files.sortedBy { it.name.lowercase() }
-            "date_asc" -> files.sortedBy { it.lastModified() }
-            "size_desc" -> files.sortedByDescending { it.length() }
-            "type" -> files.sortedBy { it.extension.lowercase() + it.name.lowercase() }
-            else -> files.sortedByDescending { it.lastModified() }
-        }
-        return folders + sortedFiles
-    }
+    
 
     private fun renderEntries(dir: File) {
         val entries = visibleEntries(dir)
@@ -870,7 +839,7 @@ class FileManagerActivity : AppCompatActivity() {
             RustBridge.nativeUiFilesEntryMenu(isFolder, entry.extension.lowercase())
                 .split("\n")
         } catch (t: Throwable) {
-            legacyEntryMenu(isFolder, entry.extension.lowercase())
+            emptyList()
         }
         for (label in labels) {
             when (label) {
@@ -896,30 +865,7 @@ class FileManagerActivity : AppCompatActivity() {
         menu.show()
     }
 
-    /** Isi menu entri — implementasi lama (verbatim, fase 6). */
-    private fun legacyEntryMenu(isFolder: Boolean, ext: String): List<String> {
-        val items = mutableListOf<String>()
-        if (!isFolder) {
-            items.add("Lihat")
-            items.add("Buka")
-            items.add("Bagikan")
-        }
-        items.add("Pindah…")
-        items.add("Potong")
-        items.add("Salin")
-        if (ext == "zip") {
-            items.add("Ekstrak di sini")
-        } else {
-            items.add("Buat ZIP")
-        }
-        items.add("Ganti nama")
-        items.add("Detail")
-        if (!isFolder) {
-            items.add("Ekspor")
-        }
-        items.add("Hapus")
-        return items
-    }
+    
 
     private fun showSortMenu() {
         val menu = PopupMenu(this, sortBtn)
@@ -1102,18 +1048,11 @@ class FileManagerActivity : AppCompatActivity() {
         return try {
             RustBridge.nativeUiFilesSensitiveTop(root.path, canon.path)
         } catch (t: Throwable) {
-            legacySensitiveTop(root, canon)
+            false
         }
     }
 
-    /** Implementasi lama isSensitiveFolder (verbatim, fase 6) —
-     *  sesudah kanonikalisasi. */
-    private fun legacySensitiveTop(root: File, canon: File): Boolean {
-        val prefix = root.path + File.separator
-        if (!canon.path.startsWith(prefix)) return false
-        val top = canon.path.substring(prefix.length).substringBefore(File.separator)
-        return top.startsWith("_log-") || top == "_live"
-    }
+    
 
     private fun shareFiles(files: List<File>) {
         val onlyFiles = files.filter { it.isFile }
@@ -1401,10 +1340,7 @@ class FileManagerActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun moveSelected() {
-        if (selected.isEmpty()) return
-        showMoveDialog(selected.toList())
-    }
+
 
     private fun exportFiles(files: List<File>) {
         val onlyFiles = files.filter { it.isFile }
@@ -1549,7 +1485,7 @@ class FileManagerActivity : AppCompatActivity() {
                 files, folders, dateText, rel
             )
         } catch (t: Throwable) {
-            legacyDetailsText(entry)
+            ""
         }
         AlertDialog.Builder(this)
             .setTitle("Detail")
@@ -1558,29 +1494,5 @@ class FileManagerActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Isi dialog Detail — implementasi lama (verbatim, fase 6). */
-    private fun legacyDetailsText(entry: File): String {
-        val details = StringBuilder()
-        details.append("Nama: ${entry.name}\n")
-        details.append("Jenis: ${if (entry.isDirectory) "Folder" else FileStore.mimeType(entry)}\n")
-        if (entry.isFile) {
-            details.append("Ukuran: ${FileStore.formatSize(entry.length())}\n")
-        } else {
-            // v0.1.31: ukuran total rekursif + hitungan file/folder.
-            val total = FileStore.totalBytesRecursive(entry)
-            var files = 0
-            var folders = 0
-            entry.walkTopDown().forEach {
-                if (it.isFile) files++
-                else if (it.isDirectory && it != entry) folders++
-            }
-            details.append("Ukuran total: ${FileStore.formatSize(total)}\n")
-            details.append("Isi: $files file • $folders folder\n")
-        }
-        details.append("Diubah: ${FileStore.formatDate(entry.lastModified())}\n")
-        val root = FileStore.rootDir(this)
-        val rel = try { entry.relativeTo(root).path } catch (e: Exception) { entry.absolutePath }
-        details.append("Lokasi: SenzSpace/$rel")
-        return details.toString()
-    }
+    
 }

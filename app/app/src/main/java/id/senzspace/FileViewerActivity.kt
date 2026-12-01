@@ -110,12 +110,12 @@ class FileViewerActivity : Activity() {
 
         // Isi menurut tipe file.
         // Fase 6: jenis penampil diputuskan Rust
-        // (ui_files::viewer_kind); fallback legacyViewerKind.
+        // (ui_files::viewer_kind); gagal -> penampil kosong.
         val ext = file.extension.lowercase()
         val kind = try {
             RustBridge.nativeUiFilesViewerKind(ext)
         } catch (t: Throwable) {
-            legacyViewerKind(ext)
+            ""
         }
         when (kind) {
             "image" -> root.addView(imageView(file))
@@ -137,16 +137,7 @@ class FileViewerActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    /** Jenis penampil dari ekstensi — implementasi lama (verbatim,
-     *  fase 6) — fallback bila Rust gagal. */
-    private fun legacyViewerKind(ext: String): String {
-        return when {
-            ext in listOf("jpg", "jpeg", "png", "webp", "gif") -> "image"
-            ext in listOf("md", "txt", "srt", "json", "csv", "html", "htm") -> "text"
-            ext in listOf("mp4", "mov", "webm") -> "video"
-            else -> "unsupported"
-        }
-    }
+    
 
     /** Gambar: decode dengan sampling supaya gambar besar tidak OOM. */
     private fun imageView(file: File): ImageView {

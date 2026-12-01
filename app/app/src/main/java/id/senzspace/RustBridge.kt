@@ -106,7 +106,7 @@ object RustBridge {
 
     // ---- Fase 2: FileStore (profile-core file_store) ----
     // Semua fungsi mengembalikan path sebagai string absolut / JSON.
-    // null = operasi gagal / tidak valid (pemanggil jatuh ke legacy).
+    // null = operasi gagal / tidak valid (pemanggil pakai default aman).
 
     /** JSON array folder kerja [{key,name,color}] (16 entri). */
     @JvmStatic
@@ -280,7 +280,7 @@ object RustBridge {
 
     // ---- Fase 2: ApiServer validator (profile-core api_routes) ----
     // Envelope: {"ok":true,...} / {"ok":false,"code":N,"message":"..."} /
-    // {"ok":false,"parse_fail":true} (JSON lenient -> fallback validasi legacy).
+    // {"ok":false,"parse_fail":true} (JSON lenient -> fallback validasi).
 
     /** POST /open: {"ok","slot","clearData","splitWith"}. */
     @JvmStatic
@@ -452,7 +452,7 @@ object RustBridge {
     // - registry: JSON array entri slot_registry (lihat `loadJson`).
     // - antrean revive: `[1, 2]`; watermark: `{"<suffix>": <shed_ms>}`.
     // Fungsi String mengembalikan null bila argumen wajib bukan string
-    // (pemanggil WAJIB fallback legacy); JSON isi yang gagal di-parse
+    // (pemanggil WAJIB pakai default aman); JSON isi yang gagal di-parse
     // diperlakukan sebagai kosong (seperti `?: emptyList` di Kotlin).
 
     /** Probe `ApiService.isAppVisible` (daftar proses null -> Kotlin kembalikan true tanpa memanggil ini). */
@@ -565,8 +565,8 @@ object RustBridge {
 
     // ---- Fase 4: eksekutor prompt/TTS/Studio (profile-core executor + executor_js) ----
     // Builder JS mengembalikan String penuh; null dari JNI (argumen bukan
-    // string) jadi NPE di batas -> pemanggil WAJIB catch Throwable ->
-    // legacy*. Parser Option mengembalikan null yang bermakna (field
+    // string) jadi NPE di batas -> pemanggil WAJIB catch Throwable -> pakai default aman.
+    // Parser Option mengembalikan null yang bermakna (field
     // kurang / tidak ketemu) — pemanggil menangani seperti Kotlin lama.
     // Format packed: pasangan "<a>\n<b>"; PromptSend "<code>|<occ>|<turns>";
     // TtsDiagnose JSON; parse_schedule "ok|<date>|<time>" / "err|<pesan>";
@@ -968,7 +968,7 @@ object RustBridge {
     @JvmStatic
     external fun nativeExecutorTtsDirectRecordFileName(millis: Long, tzOffsetMin: Long): String
     // ---- Fase 6: logika/state UI (profile-core ui_nav/ui_lock/ui_files/ui_settings/ui_launcher) ----
-    // Pemakaian: panggil dari Kotlin tipis, tangkap Throwable -> fallback legacy*.
+    // Pemakaian: panggil dari Kotlin tipis, tangkap Throwable -> pakai default aman.
     // Format packed di batas JNI mengikuti fungsi Rust masing-masing (lihat lib.rs).
 
     // ui_nav: Beranda + BrowserActivity.
@@ -1209,4 +1209,225 @@ object RustBridge {
     @JvmStatic
     external fun nativeUiLauncherDisplayUrl(url: String): String
 
+    // ---- Fase 7: orchestrator ----
+    @JvmStatic
+    external fun nativeOrchPromptDiagnose(decision: String, labels: String, has_files: Boolean, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchPromptFill(code: String, detail: String): String
+
+    @JvmStatic
+    external fun nativeOrchPromptFillVerify(code: String, detail: String): String
+
+    @JvmStatic
+    external fun nativeOrchPromptSend(code: String): String
+
+    @JvmStatic
+    external fun nativeOrchPromptVerifySend(decision: String, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsDiagnose(decision: String, ta_labels: String, model_text: String, url_path: String, tries_left: Long, cycles: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsModelFlow(clean: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsPickModelCard(picked: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsPickModelEntry(picked: String, want: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsCreateDialog(valid: Boolean, label: String, cx: Long, cy: Long, attempts: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleLabel(label: String, probe: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleButton(clean: String, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleFieldFound(clean: String, tries_left: Long, attempt: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleFillLen(len: Long, attempt: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleVerify1(v1: String, probe: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleVerify2(label: String, probe: String, attempt: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleRetry(attempt: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleMenuOpen(state: String, attempt: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsStyleMenuRecheck(state: String, attempt: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsSpeaker(clean: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsPickSpeaker(picked: String, want: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsScript(len: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsRun(clean: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsWaitDone(decision: String, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsDownload(valid: Boolean, count: Long, cx: Long, cy: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsFreshFile(before_json: String, now_json: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsWaitFileGate(name: String, len: Long, from_recorder: Boolean, verdict: String, verdict_detail: String, style_attempt: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsWaitFileNofresh(tries_left: Long, fallback_active: Boolean, direct_started: Boolean, download_retried: Boolean, download_info: String, candidates: String, blob_error: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioDashboardReady(ready: Boolean, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioDashboardParsed(all_empty: Boolean, empty_retried: Boolean, channel: String, subs: String, top_n: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioVideosBlank(tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioVideosDone(n: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioUploadDiagnose(decision: String, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioWaitDialog(decision: String, file_seen: Boolean, chooser_served: Boolean, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioFillTitle(head_ok: Boolean, has_desc: Boolean, head60: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioFillDescription(head_ok: Boolean, head60: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioPickAudience(part0: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioProcessing(decision: String, pct: String, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioNextEnabled(decision: String, step: String, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioNextAfterClick(step: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioVisibility(part0: String, scheduled: Boolean): String
+
+    @JvmStatic
+    external fun nativeOrchStudioScheduleDate(head_ok: Boolean, date_val: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioScheduleTime(time_val: String, time_part: String, lang: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioScheduleTime12(time_val3: String, time12: String, hm: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioVerifyCheckPage(has_videos: Boolean, tries_left: Long): String
+
+    @JvmStatic
+    external fun nativeOrchStudioVerifyUploadCheck(found: Boolean, tries_left: Long, scheduled: Boolean, title: String): String
+
+    @JvmStatic
+    external fun nativeOrchStudioVerifyUploadRoute(has_channel: Boolean, current_is_url: Boolean, current_has_videos: Boolean): String
+
+    @JvmStatic
+    external fun nativeOrchStudioGoContentHref(ok: Boolean): String
+
+    @JvmStatic
+    external fun nativeOrchStudioSelectFiles(valid: Boolean, tx: Long, ty: Long): String
+
+    // ---- Fase 7: api_dispatch ----
+    @JvmStatic
+    external fun nativeApiDispatchRouteId(method: String, path: String): String
+
+    @JvmStatic
+    external fun nativeApiDispatchDownloadHead(mime: String, disposition: String, size: Long): String
+
+    @JvmStatic
+    external fun nativeApiDispatchDownloadDisposition(ascii_name: String, encoded_name: String): String
+
+    @JvmStatic
+    external fun nativeApiDispatchDownloadFilenameAscii(safe_name: String): String
+
+    @JvmStatic
+    external fun nativeApiDispatchDownloadFilenameEncoded(safe_name: String): String
+
+    // ---- Fase 7: bridge ----
+    @JvmStatic
+    external fun nativeBridgeIsTrapHost(host: String): Boolean
+
+    @JvmStatic
+    external fun nativeBridgeUrlHost(url: String): String?
+
+    @JvmStatic
+    external fun nativeBridgeOriginAllowed(current_url: String, home_url: String): Boolean
+
+    @JvmStatic
+    external fun nativeBridgePopupHostAllowed(url: String, home_url: String): Boolean
+
+    @JvmStatic
+    external fun nativeBridgeNonceValid(nonce: String, expected: String): Boolean
+
+    @JvmStatic
+    external fun nativeBridgeTtsWatchdogState(pending: Boolean, running: Boolean, fired: Boolean, fallback_deadline_ms: Long, now_ms: Long, start_ms: Long, editor_found: Boolean): String
+
+    @JvmStatic
+    external fun nativeBridgeTtsWatchdogTimeoutText(editor_found: Boolean, url: String): String
+
+    @JvmStatic
+    external fun nativeBridgeStatusJson(status: String, detail: String, now_ms: Long): String
+
+    @JvmStatic
+    external fun nativeBridgeStudioStatusJson(status: String, detail: String, now_ms: Long, action: String, data_json: String?): String
+
+    @JvmStatic
+    external fun nativeBridgeStudioConsumeValidate(action: String, file_name: String?, file_exists: Boolean, title: String?): String
+
+    @JvmStatic
+    external fun nativeBridgeStudioMaybeRun(host: String?, action: String?, running: Boolean): String
+
+    @JvmStatic
+    external fun nativeBridgeParseLiveStatus(text: String): String
+
+    @JvmStatic
+    external fun nativeBridgeLiveSpaceSuffixes(package_name: String, names_json: String): String
+
+    @JvmStatic
+    external fun nativeBridgeGuardRevivePlan(decision_json: String): String
+
+    @JvmStatic
+    external fun nativeBridgeGuardParseFgs(json: String, suffix_csv: String): String
+
+    @JvmStatic
+    external fun nativeBridgeGuardConsumeResult(packed: String): String
+
+    @JvmStatic
+    external fun nativeBridgeGuardRestoreResult(packed: String): String
+
+    @JvmStatic
+    external fun nativeBridgeGuardLastActivity(status_text: String?, thumb_ms: Long): Long
+
+    @JvmStatic
+    external fun nativeBridgeSnapshotPageJson(snap_json: String, space_name: String, now_ms: Long): String
 }

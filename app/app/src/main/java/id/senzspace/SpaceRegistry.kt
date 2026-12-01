@@ -15,9 +15,9 @@ import org.json.JSONObject
 // Disimpan sebagai JSON di SharedPreferences — BUKAN sesi/secret, hanya
 // nama + warna + URL. Aturan maks 10 (D1): sumber kebenaran adalah Rust
 // profile-core (slot_registry); fungsi publik di sini mendelegasikan ke
-// RustBridge, dengan fallback ke implementasi Kotlin lama (legacy*)
-// bila native gagal (loadLibrary gagal / UnsatisfiedLinkError /
-// exception apa pun) — app TIDAK BOLEH mati karena Rust.
+// RustBridge; bila native gagal (loadLibrary gagal /
+// UnsatisfiedLinkError / exception apa pun) pakai default aman
+// (Fase 5) — app TIDAK BOLEH mati karena Rust.
 object SpaceRegistry {
     private const val PREFS = "senzspace_registry"
     private const val KEY_SPACES = "spaces_json"
@@ -79,7 +79,7 @@ object SpaceRegistry {
         SpaceEntry(7, "AI Studio", "#38BDF8", "https://aistudio.google.com", true)
     ) + YT_STUDIO_ENTRIES
 
-    // ---- Bantuan penyimpanan + parse (dipakai jalur Rust dan legacy) ----
+    // ---- Bantuan penyimpanan + parse (dipakai jalur Rust) ----
 
     private fun rawJson(ctx: Context): String? {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -159,13 +159,13 @@ object SpaceRegistry {
         return packed.substring(nl + 1) to changed
     }
 
-    // ---- API publik (delegasi Rust + fallback legacy) ----
+    // ---- API publik (delegasi Rust) ----
 
     fun load(ctx: Context): MutableList<SpaceEntry> {
         return try {
             parseEntries(loadJsonViaRust(ctx))
         } catch (t: Throwable) {
-            legacyLoad(ctx)
+            mutableListOf()
         }
     }
 
@@ -174,13 +174,11 @@ object SpaceRegistry {
         return try {
             loadJsonViaRust(ctx)
         } catch (t: Throwable) {
-            serializeEntries(legacyLoad(ctx))
+            serializeEntries(mutableListOf())
         }
     }
 
-    fun save(ctx: Context, list: List<SpaceEntry>) {
-        saveJson(ctx, serializeEntries(list))
-    }
+
 
     fun findBySuffix(ctx: Context, suffix: String): SpaceEntry? {
         return try {
@@ -188,7 +186,7 @@ object SpaceRegistry {
                 ?: return null
             parseEntry(entryJson)
         } catch (t: Throwable) {
-            legacyFindBySuffix(ctx, suffix)
+            null
         }
     }
 
@@ -201,14 +199,14 @@ object SpaceRegistry {
             if (nl < 0) throw IllegalStateException("Rust add: packed buruk")
             val slot = packed.substring(0, nl).toInt()
             val newJson = packed.substring(nl + 1)
-            // Validasi DULU sebelum menyimpan, supaya fallback legacy
-            // tidak menambah entri kedua bila Rust sudah menyimpan.
+            // Validasi DULU sebelum menyimpan, supaya tidak menambah
+            // entri kedua bila Rust sudah menyimpan.
             val entry = parseEntries(newJson).find { it.slot == slot }
                 ?: throw IllegalStateException("Rust add: slot $slot hilang")
             saveJson(ctx, newJson)
             entry
         } catch (t: Throwable) {
-            legacyAdd(ctx, name, color, url)
+            null
         }
     }
 
@@ -220,7 +218,7 @@ object SpaceRegistry {
             )
             if (changed) saveJson(ctx, newJson)
         } catch (t: Throwable) {
-            legacyRename(ctx, slot, newName)
+            // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
         }
     }
 
@@ -235,12 +233,12 @@ object SpaceRegistry {
             saveJson(ctx, newJson)
             cleanupSlotFiles(ctx, slot)
         } catch (t: Throwable) {
-            legacyRemove(ctx, slot)
+            // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
         }
     }
 
     /** Bersihkan file milik slot (best-effort): direktori data WebView +
-     *  file login + marker limit. Dipakai jalur Rust dan legacy. */
+     *  file login + marker limit. */
     private fun cleanupSlotFiles(ctx: Context, slot: Int) {
         try {
             val suffix = suffixForSlot(slot)
@@ -262,63 +260,5 @@ object SpaceRegistry {
     // .so Rust tidak ada / native melempar. Perilakunya identik dengan
     // SpaceRegistry.kt sebelum fase 1.
 
-    private fun legacyLoad(ctx: Context): MutableList<SpaceEntry> {
-        val raw = rawJson(ctx)
-        if (raw == null) {
-            val seeded = seed().toMutableList()
-            save(ctx, seeded)
-            return seeded
-        }
-        return try {
-            val out = parseEntries(raw)
-            // v0.1.58 migrasi satu-kali (idempotent): registry di HP yang
-            // sudah ada TIDAK kenal slot 9/10 (seed lama cuma 7) — tambah
-            // entri YT Studio HANYA bila slot itu kosong. JANGAN PERNAH
-            // menimpa entri yang sudah ada (slot 8 Transkrip + slot 1-7
-            // tidak disentuh). Simpan hanya bila ada yang ditambahkan.
-            out.sortBy { it.slot }
-            val used = out.map { it.slot }.toSet()
-            val missing = YT_STUDIO_ENTRIES.filter { it.slot !in used }
-            if (missing.isNotEmpty()) {
-                out.addAll(missing)
-                out.sortBy { it.slot }
-                save(ctx, out)
-            }
-            out.toMutableList()
-        } catch (e: Exception) {
-            seed().toMutableList()
-        }
-    }
 
-    private fun legacyFindBySuffix(ctx: Context, suffix: String): SpaceEntry? {
-        return legacyLoad(ctx).find { suffixForSlot(it.slot) == suffix }
-    }
-
-    private fun legacyAdd(ctx: Context, name: String, color: String, url: String): SpaceEntry? {
-        val list = legacyLoad(ctx)
-        if (list.size >= MAX_SPACES) return null
-        val used = list.map { it.slot }.toSet()
-        val slot = (1..MAX_SPACES).firstOrNull { it !in used } ?: return null
-        val entry = SpaceEntry(slot, name, color, url, false)
-        list.add(entry)
-        list.sortBy { it.slot }
-        save(ctx, list)
-        return entry
-    }
-
-    private fun legacyRename(ctx: Context, slot: Int, newName: String) {
-        val list = legacyLoad(ctx)
-        val i = list.indexOfFirst { it.slot == slot }
-        if (i >= 0) {
-            list[i] = list[i].copy(name = newName)
-            save(ctx, list)
-        }
-    }
-
-    private fun legacyRemove(ctx: Context, slot: Int) {
-        val list = legacyLoad(ctx)
-        list.removeAll { it.slot == slot }
-        save(ctx, list)
-        cleanupSlotFiles(ctx, slot)
-    }
 }

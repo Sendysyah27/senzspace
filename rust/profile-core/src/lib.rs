@@ -37,15 +37,29 @@
 //!   Studio, parser snapshot/dasbor/video, klasifikasi hasil JS).
 //! - [`executor_js`]: konstruksi template JS eksekutor (string verbatim
 //!   dari `BrowserActivity.kt`, parameter disubstitusi lewat token).
+//!
+//! Modul fase 7 (cermin persis kode Kotlin Android):
+//! - [`orchestrator`]: transisi langkah eksekutor prompt/TTS/Studio —
+//!   percabangan `when (decision)` di `BrowserActivity.kt` sebagai
+//!   transisi packed `next|arg|tries|delay|kind|flags|text`
+//!   (keputusan + pesan status VERBATIM, efek samping tetap Kotlin).
+//! - [`api_dispatch`]: tabel rute `ApiServer.route()` + kepala HTTP
+//!   `/download` + sanitasi nama file unduhan (`ApiServer.kt`).
+//! - [`bridge`]: gerbang jembatan JS, watchdog TTS, penulis status,
+//!   validasi consume Studio, parse hasil guard (`BrowserActivity.kt`,
+//!   `WatchdogGuardService.kt`, `KeepAliveService.kt`).
 
+pub mod api_dispatch;
 pub mod api_http;
 pub mod api_routes;
+pub mod bridge;
 pub mod executor;
 pub mod executor_js;
 pub mod file_store;
 pub mod guard;
 pub mod jsonx;
 pub mod lock;
+pub mod orchestrator;
 pub mod slot_registry;
 pub mod space_status;
 pub mod ui_files;

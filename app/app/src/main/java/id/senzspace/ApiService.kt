@@ -112,7 +112,7 @@ class ApiService : Service() {
                 try {
                     RustBridge.nativeGuardIsAppVisible(procsJson(procs), ctx.packageName)
                 } catch (t: Throwable) {
-                    legacyIsAppVisible(procs, ctx.packageName)
+                    false
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "isAppVisible: probe gagal — anggap foreground: ${e.message}")
@@ -120,23 +120,7 @@ class ApiService : Service() {
             }
         }
 
-        /** Probe lama (verbatim) — fallback bila native gagal. */
-        private fun legacyIsAppVisible(
-            procs: List<ActivityManager.RunningAppProcessInfo>,
-            packageName: String
-        ): Boolean {
-            return procs.any {
-                it.processName.startsWith(packageName) &&
-                    (it.importance ==
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
-                        it.importance ==
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE ||
-                        it.importance ==
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_TOP_SLEEPING ||
-                        it.importance ==
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE)
-            }
-        }
+        
 
         /** Proses -> JSON `[{"name","importance"}]` untuk Rust (guard). */
         private fun procsJson(

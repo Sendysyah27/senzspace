@@ -556,4 +556,14 @@ mod tests {
         );
         assert_eq!(add_space_validate("X", "", ""), "err|Isi alamat situs dulu");
     }
+
+    #[test]
+    fn fmt_size_pemisah_koma_indonesia() {
+        // fmt_size = format_size dengan pemisah desimal ',' (locale id_ID).
+        assert_eq!(fmt_size(500), "500 B");
+        assert_eq!(fmt_size(1536), "1,5 KB");
+        assert_eq!(fmt_size(5 * 1024 * 1024), "5,0 MB");
+        assert_eq!(fmt_size(1024 * 1024 * 1024), "1,00 GB");
+        assert_eq!(fmt_size(1024), "1,0 KB");
+    }
 }

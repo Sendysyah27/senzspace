@@ -583,4 +583,23 @@ mod tests {
         // jadi di Kotlin nama ini tidak kosong. Rust menyamai Kotlin.
         assert!(name_valid("\u{00a0}"));
     }
+
+    #[test]
+    fn space_status_text_precedence_penuh() {
+        // Precedence: Limit > Beku > Aktif > Belum login. Nilai jam
+        // reset tidak memengaruhi teks pendek (hanya kode + "Limit").
+        assert_eq!(space_status_text(Some("LIMIT"), false, false), ("Limit", "limit"));
+        assert_eq!(space_status_text(Some("10:30 PM"), true, true), ("Limit", "limit"));
+        assert_eq!(space_status_text(Some(""), false, false), ("Limit", "limit"));
+        // Beku mengalahkan Aktif.
+        assert_eq!(space_status_text(None, true, true), ("Beku", "frozen"));
+        assert_eq!(space_status_text(None, true, false), ("Beku", "frozen"));
+        // Aktif bila login + tidak beku + tidak limit.
+        assert_eq!(space_status_text(None, false, true), ("Aktif", "active"));
+        // Selain itu belum login.
+        assert_eq!(space_status_text(None, false, false), ("Belum login", "logged_out"));
+        // Konsisten dengan varian owned (teks lengkap + kode sama).
+        assert_eq!(space_status_text_owned(Some("10:30 PM"), false, false), "Limit • 10:30 PM\nlimit");
+        assert_eq!(space_status_text_owned(None, true, true), "Beku\nfrozen");
+    }
 }

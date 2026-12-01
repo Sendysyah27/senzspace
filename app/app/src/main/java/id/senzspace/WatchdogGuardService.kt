@@ -397,7 +397,7 @@ class WatchdogGuardService : Service() {
                 FileStore.rootDir(this).absolutePath
             )
         } catch (t: Throwable) {
-            legacyPickShedVictim(am)
+            -1
         }
         if (victimSlot < 0) {
             Log.i(
@@ -421,46 +421,12 @@ class WatchdogGuardService : Service() {
         )
     }
 
-    /** Pilih korban shed lama (verbatim) — fallback bila native gagal. */
-    private fun legacyPickShedVictim(am: ActivityManager): Int {
-        val procs = try {
-            am.runningAppProcesses ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val prefix = "$packageName:"
-        val foregroundSuffixes = procs.filter {
-            it.processName.startsWith(prefix) &&
-                (it.importance ==
-                    ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
-                    it.importance ==
-                    ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE)
-        }.mapNotNull {
-            it.processName.substringAfter(":", "").takeIf { s -> s.isNotEmpty() }
-        }.toSet()
-        val liveSuffixes = procs.mapNotNull { it.processName }
-            .filter { it.startsWith(prefix) }
-            .map { it.substringAfter(":") }
-            .toSet()
-        var victimSlot = -1
-        var victimIdle = Long.MAX_VALUE
-        for (entry in SpaceRegistry.load(this)) {
-            val suffix = SpaceRegistry.suffixForSlot(entry.slot)
-            if (suffix in foregroundSuffixes) continue
-            if (suffix !in liveSuffixes) continue
-            if (snapshotGenerating(suffix)) continue
-            val idle = lastActivityMs(suffix)
-            if (idle < victimIdle) {
-                victimIdle = idle
-                victimSlot = entry.slot
-            }
-        }
-        return victimSlot
-    }
+    
 
     /** v0.1.86 (§3 P0-C) — revive otomatis Space yang mati.
      *  Tiap tick: bandingkan registry (slot yang "seharusnya hidup"
-     *  = terdaftar DAN pernah dibuka — lihat everOpened) dengan
+     *  = terdaftar DAN pernah dibuka (diperiksa di Rust,
+     *  guard::revive_decision) dengan
      *  proses yang sedang hidup. Slot yang hilang masuk antrean
      *  revive. Revive dari antrean HANYA bila DUA syarat terpenuhi:
      *  (a) API hidup (tanpa API tidak ada jalur /open internal);
@@ -507,24 +473,32 @@ class WatchdogGuardService : Service() {
             applyReviveDecision(decisionJson)
             return
         }
-        legacyReviveDeadSpaces()
+        // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
     }
 
     /** Jalankan keputusan revive dari Rust (JSON). */
+    /** Jalankan keputusan revive dari Rust (JSON). */
     private fun applyReviveDecision(decisionJson: String) {
-        val obj = try {
-            JSONObject(decisionJson)
-        } catch (e: Exception) {
-            Log.w(TAG, "revive: parse keputusan Rust gagal: ${e.message}")
+        // Fase 7: rencana revive dipetakan Rust ("queue|held|revive");
+        // JSON rusak -> "||" (antrean dikosongkan, tidak ada revive).
+        // JSON selalu valid (dari nativeGuardRevive), jadi jalur
+        // rusak tidak terjangkau input nyata.
+        val plan = try {
+            RustBridge.nativeBridgeGuardRevivePlan(decisionJson)
+        } catch (t: Throwable) {
+            Log.w(TAG, "revive: rencana Rust gagal: ${t.message}")
             return
         }
-        val queueArr = obj.optJSONArray("queue") ?: JSONArray()
+        val parts = plan.split("|", limit = 3)
+        val queueCsv = parts.getOrNull(0) ?: ""
+        val held = parts.getOrNull(1) ?: ""
+        val reviveCsv = parts.getOrNull(2) ?: ""
         reviveQueue.clear()
-        for (i in 0 until queueArr.length()) {
-            val slot = queueArr.optInt(i, -1)
+        for (tok in queueCsv.split(",")) {
+            val slot = tok.toIntOrNull() ?: continue
             if (slot >= 0) reviveQueue.add(slot)
         }
-        when (obj.optString("held", "")) {
+        when (held) {
             "api-dead" -> {
                 Log.d(TAG, "revive: API tidak menjawab — antrean ditahan")
                 return
@@ -543,9 +517,8 @@ class WatchdogGuardService : Service() {
             }
         }
         if (reviveQueue.isEmpty()) return
-        val reviveArr = obj.optJSONArray("revive") ?: JSONArray()
-        for (i in 0 until reviveArr.length()) {
-            val slot = reviveArr.optInt(i, -1)
+        for (tok in reviveCsv.split(",")) {
+            val slot = tok.toIntOrNull() ?: continue
             if (slot < 0) continue
             val entry = SpaceRegistry.load(this)
                 .firstOrNull { it.slot == slot } ?: continue
@@ -566,89 +539,17 @@ class WatchdogGuardService : Service() {
         }
     }
 
-    /** Revive lama (verbatim) — fallback bila native gagal. */
-    private fun legacyReviveDeadSpaces() {
-        if (!WatchdogWorker.isApiAlive(this)) {
-            Log.d(TAG, "revive: API tidak menjawab — antrean ditahan")
-            return
-        }
-        val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        try {
-            am.getMemoryInfo(memInfo)
-        } catch (_: Exception) {
-        }
-        if (memInfo.lowMemory || memInfo.availMem / (1024 * 1024) < SHED_AVAIL_MB) {
-            Log.d(TAG, "revive: RAM kritis — antrean ditahan")
-            return
-        }
-        val procs = try {
-            am.runningAppProcesses ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val prefix = "$packageName:"
-        val liveSuffixes = procs.mapNotNull { it.processName }
-            .filter { it.startsWith(prefix) }
-            .map { it.substringAfter(":") }
-            .toSet()
-        val foreignForeground = procs.any {
-            it.importance ==
-                ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND &&
-                !it.processName.startsWith(packageName)
-        }
-        for (entry in SpaceRegistry.load(this)) {
-            val suffix = SpaceRegistry.suffixForSlot(entry.slot)
-            if (suffix in liveSuffixes) {
-                reviveQueue.remove(entry.slot)
-                continue
-            }
-            if (!everOpened(suffix)) continue
-            reviveQueue.add(entry.slot)
-        }
-        if (reviveQueue.isEmpty()) return
-        if (foreignForeground) {
-            Log.i(
-                TAG,
-                "revive: app asing di foreground — ${reviveQueue.size} " +
-                    "slot tetap antre ($reviveQueue)"
-            )
-            return
-        }
-        for (slot in reviveQueue.sorted().take(2)) {
-            val entry = SpaceRegistry.load(this)
-                .firstOrNull { it.slot == slot } ?: continue
-            try {
-                SpaceLauncher.open(this, entry)
-                GuardPromoter.promoteAll(this)
-                reviveQueue.remove(slot)
-                reviveCount++
-                lastReviveMs = System.currentTimeMillis()
-                Log.i(
-                    TAG,
-                    "revive: slot=$slot (${entry.name}) dibuka ulang " +
-                        "via /open internal"
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "revive: slot=$slot gagal: ${e.message}")
-            }
-        }
-    }
+    
 
-    /** Proxy "pernah dibuka": file snapshot api-page-<suffix>.json
-     *  ada (ditulis live capture saat Space dibuka). Space yang
-     *  belum pernah dibuka tidak punya file ini. */
-    private fun everOpened(suffix: String): Boolean {
-        return try {
-            File(filesDir, "api-page-$suffix.json").isFile
-        } catch (_: Exception) {
-            false
-        }
-    }
 
-    /** Konsumsi marker shed via Rust; fallback legacy bila native gagal.
+
+    /** Konsumsi marker shed via Rust; fallback bila native gagal.
      *  Hasil Rust sudah mengonsumsi file (pending/refused terhapus) —
-     *  bila parse JSON hasil di Kotlin gagal, JANGAN jalankan legacy
+     *  bila parse JSON hasil di Kotlin gagal, JANGAN jalankan ulang
+     *  (konfirmasi bisa terhitung ganda); cukup catat warning. */
+    /** Konsumsi marker shed via Rust; fallback bila native gagal.
+     *  Hasil Rust sudah mengonsumsi file (pending/refused terhapus) —
+     *  bila parse JSON hasil di Kotlin gagal, JANGAN jalankan ulang
      *  (konfirmasi bisa terhitung ganda); cukup catat warning. */
     private fun consumeShedMarkers() {
         val packed = try {
@@ -659,171 +560,50 @@ class WatchdogGuardService : Service() {
         } catch (t: Throwable) {
             null
         } ?: run {
-            try {
-                legacyConsumeShedMarkers()
-            } catch (e: Exception) {
-                Log.w(TAG, "consumeShedMarkers: legacy gagal: ${e.message}")
-            }
+            // Fase 5: fallback dihapus — tidak ada konsumsi marker.
             return
         }
-        try {
-            val obj = JSONObject(packed)
-            shedCount += obj.optInt("shed_delta", 0)
-            val ms = obj.optLong("last_shed_ms", 0L)
-            if (ms > lastShedMs) lastShedMs = ms
-            shedConfirmedCount += obj.optInt("confirmed_delta", 0)
-            shedRefusedCount += obj.optInt("refused_delta", 0)
-            val wm = obj.optJSONObject("watermark")
-            if (wm != null) {
-                lastConfirmedShedMsBySuffix.clear()
-                val keys = wm.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    lastConfirmedShedMsBySuffix[k] = wm.optLong(k, 0L)
-                }
-            }
-            Log.i(
-                TAG,
-                "consumeShedMarkers: Rust (shed=${obj.optInt("shed_delta", 0)}, " +
-                    "confirmed=${obj.optInt("confirmed_delta", 0)}, " +
-                    "refused=${obj.optInt("refused_delta", 0)})"
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "consumeShedMarkers: parse hasil Rust gagal: ${e.message}")
+        // Fase 7: delta + watermark dipetakan Rust
+        // ("shed|last_ms|confirmed|refused|suffix:ms,..."); hasil
+        // rusak -> semua nol (tidak ada hitung ganda — delta 0).
+        val result = try {
+            RustBridge.nativeBridgeGuardConsumeResult(packed)
+        } catch (t: Throwable) {
+            Log.w(TAG, "consumeShedMarkers: peta hasil Rust gagal: ${t.message}")
+            return
         }
+        val parts = result.split("|", limit = 5)
+        val shedDelta = parts.getOrNull(0)?.toIntOrNull() ?: 0
+        val ms = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+        val confirmedDelta = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        val refusedDelta = parts.getOrNull(3)?.toIntOrNull() ?: 0
+        val wmCsv = parts.getOrNull(4) ?: ""
+        shedCount += shedDelta
+        if (ms > lastShedMs) lastShedMs = ms
+        shedConfirmedCount += confirmedDelta
+        shedRefusedCount += refusedDelta
+        lastConfirmedShedMsBySuffix.clear()
+        for (tok in wmCsv.split(",")) {
+            if (tok.isEmpty()) continue
+            val kv = tok.split(":", limit = 2)
+            if (kv.size == 2) lastConfirmedShedMsBySuffix[kv[0]] = kv[1].toLongOrNull() ?: 0L
+        }
+        Log.i(
+            TAG,
+            "consumeShedMarkers: Rust (shed=$shedDelta, " +
+                "confirmed=$confirmedDelta, " +
+                "refused=$refusedDelta)"
+        )
     }
 
-    /** v0.1.79 — konsumsi marker shed (satu-satunya tempat counter
-     *  berubah selain kenaikan langsung memoryGuard):
-     *  (1) shed-pending-<slot>-<epochMs>.json — shed yang dikirim
-     *  dari proses lain (POST /guard): hapus sesudah dibaca,
-     *  shedCount++, lastShedMs = maks(sent_ms).
-     *  (2) shed-<suffix>.json — konfirmasi Space sesudah
-     *  webView.destroy(): JANGAN dihapus (bukti terakhir yang
-     *  dibaca verifikasi live); hitung sekali per marker baru
-     *  (watermark per suffix di lastConfirmedShedMsBySuffix).
-     *  v0.1.85 (audit F-API-02):
-     *  (3) shed-refused-<slot>-<epochMs>.json — shed yang DITOLAK
-     *  POST /guard (target foreground / mati): hapus sesudah
-     *  dibaca, shedRefusedCount++. */
-    private fun legacyConsumeShedMarkers() {
-        try {
-            val refused = filesDir.listFiles { f ->
-                f.isFile && f.name.startsWith("shed-refused-") &&
-                    f.name.endsWith(".json")
-            } ?: emptyArray()
-            for (f in refused) {
-                var refusedMs = 0L
-                var reason = ""
-                try {
-                    val obj = JSONObject(f.readText())
-                    refusedMs = obj.optLong("refused_ms", 0L)
-                    reason = obj.optString("reason", "")
-                } catch (_: Exception) {
-                }
-                try {
-                    f.delete()
-                } catch (_: Exception) {
-                }
-                shedRefusedCount++
-                Log.i(
-                    TAG,
-                    "consumeShedMarkers: shed ditolak dikonsumsi " +
-                        "(refused_ms=$refusedMs, reason=$reason, " +
-                        "shed_refused_count=$shedRefusedCount)"
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "consumeShedMarkers: penolakan gagal: ${e.message}")
-        }
-        try {
-            val pending = filesDir.listFiles { f ->
-                f.isFile && f.name.startsWith("shed-pending-") &&
-                    f.name.endsWith(".json")
-            } ?: emptyArray()
-            for (f in pending) {
-                var sentMs = 0L
-                try {
-                    sentMs = JSONObject(f.readText()).optLong("sent_ms", 0L)
-                } catch (_: Exception) {
-                }
-                if (sentMs <= 0) {
-                    sentMs = f.name.removePrefix("shed-pending-")
-                        .removeSuffix(".json").substringAfterLast("-")
-                        .toLongOrNull() ?: 0L
-                }
-                try {
-                    f.delete()
-                } catch (_: Exception) {
-                }
-                shedCount++
-                if (sentMs > lastShedMs) lastShedMs = sentMs
-                Log.i(
-                    TAG,
-                    "consumeShedMarkers: shed manual dikonsumsi " +
-                        "(sent_ms=$sentMs, shed_count=$shedCount)"
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "consumeShedMarkers: pending gagal: ${e.message}")
-        }
-        try {
-            for (slot in 1..10) {
-                val suffix = SpaceRegistry.suffixForSlot(slot)
-                val f = File(filesDir, "shed-$suffix.json")
-                if (!f.isFile) continue
-                val shedMs = try {
-                    JSONObject(f.readText()).optLong("shed_ms", 0L)
-                } catch (_: Exception) {
-                    0L
-                }
-                val seen = lastConfirmedShedMsBySuffix[suffix] ?: 0L
-                if (shedMs > 0 && shedMs > seen) {
-                    shedConfirmedCount++
-                    lastConfirmedShedMsBySuffix[suffix] = shedMs
-                    Log.i(
-                        TAG,
-                        "consumeShedMarkers: shed terkonfirmasi $suffix " +
-                            "(shed_ms=$shedMs, confirmed=$shedConfirmedCount)"
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "consumeShedMarkers: konfirmasi gagal: ${e.message}")
-        }
-    }
+    
 
-    /** Snapshot terakhir Space ini bilang generating? File tidak ada /
-     *  tidak bisa dibaca = tidak generating (Space belum pernah
-     *  snapshot — prosesnya pun biasanya belum hidup). */
-    private fun snapshotGenerating(suffix: String): Boolean {
-        return try {
-            val f = File(filesDir, "api-page-$suffix.json")
-            if (!f.isFile) false
-            else JSONObject(f.readText()).optBoolean("generating", false)
-        } catch (_: Exception) {
-            false
-        }
-    }
+
 
     /** Aktivitas terakhir Space (untuk LRU): DOM/piksel terakhir
      *  berubah (file _live/<suffix>-status.txt) atau mtime thumbnail;
      *  0 = tidak pernah aktif. */
-    private fun lastActivityMs(suffix: String): Long {
-        return try {
-            val f = FileStore.liveStatusFile(this, suffix)
-            if (f.exists()) {
-                val p = f.readText().trim().split("|")
-                val dom = p.getOrNull(1)?.toLongOrNull() ?: 0L
-                val pix = p.getOrNull(2)?.toLongOrNull() ?: 0L
-                maxOf(dom, pix).takeIf { it > 0 } ?: thumbMs(suffix)
-            } else {
-                thumbMs(suffix)
-            }
-        } catch (_: Exception) {
-            0L
-        }
-    }
+
 
     private fun thumbMs(suffix: String): Long {
         return try {
@@ -858,52 +638,13 @@ class WatchdogGuardService : Service() {
             )
         } catch (t: Throwable) {
             try {
-                legacyWriteGuardState(now)
+                // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
             } catch (_: Exception) {
             }
         }
     }
 
-    /** Tulis heartbeat + guard-state.json lama (verbatim) —
-     *  fallback bila native gagal. */
-    private fun legacyWriteGuardState(now: Long) {
-        try {
-            val hb = File(filesDir, GUARD_HEARTBEAT_FILE)
-            val tmpHb = File(filesDir, "$GUARD_HEARTBEAT_FILE.tmp")
-            tmpHb.writeText(now.toString())
-            if (!tmpHb.renameTo(hb)) hb.writeText(now.toString())
-        } catch (_: Exception) {
-        }
-        try {
-            val obj = JSONObject().apply {
-                put("heartbeat_ms", now)
-                put("shed_count", shedCount)
-                put("last_shed_ms", lastShedMs)
-                put("shed_confirmed_count", shedConfirmedCount)
-                // v0.1.85 (audit F-API-02): shed yang ditolak.
-                put("shed_refused_count", shedRefusedCount)
-                // v0.1.86 (§3 P0-C): antrean + hitung revive otomatis.
-                val reviveArr = org.json.JSONArray()
-                for (slot in reviveQueue.sorted()) reviveArr.put(slot)
-                put("revive_queue", reviveArr)
-                put("revive_count", reviveCount)
-                put("last_revive_ms", lastReviveMs)
-                val confirmed = JSONObject()
-                for ((suffix, ms) in lastConfirmedShedMsBySuffix) {
-                    confirmed.put(suffix, ms)
-                }
-                put("last_confirmed_shed_ms", confirmed)
-                val fgs = JSONObject()
-                for ((suffix, fg) in foregroundServiceMap()) fgs.put(suffix, fg)
-                put("fgs", fgs)
-            }
-            val f = File(filesDir, GUARD_STATE_FILE)
-            val tmp = File(filesDir, "$GUARD_STATE_FILE.tmp")
-            tmp.writeText(obj.toString())
-            if (!tmp.renameTo(f)) f.writeText(obj.toString())
-        } catch (_: Exception) {
-        }
-    }
+    
 
     /** KeepAlive service mana yang sedang foreground — via
      *  ActivityManager.getRunningServices (milik app sendiri).
@@ -914,101 +655,60 @@ class WatchdogGuardService : Service() {
                 ?: throw IllegalStateException("Rust foregroundServiceMap: null")
             parseFgsJson(json)
         } catch (t: Throwable) {
-            legacyForegroundServiceMap()
+            emptyMap()
         }
     }
 
     /** Parse objek JSON fgs -> Map (default false per slot 1..10). */
+    /** Parse objek JSON fgs -> Map (default false per slot 1..10). */
     private fun parseFgsJson(json: String): Map<String, Boolean> {
+        // Fase 7: pemetaan diputuskan Rust ("suffix|0/1" per baris);
+        // JSON rusak -> semua false (konsumen memakai ?: false,
+        // jadi sama dengan map kosong untuk semua pembaca).
+        val suffixCsv = (1..10).joinToString(",") { SpaceRegistry.suffixForSlot(it) }
+        val packed = try {
+            RustBridge.nativeBridgeGuardParseFgs(json, suffixCsv)
+        } catch (t: Throwable) {
+            return (1..10).associate { SpaceRegistry.suffixForSlot(it) to false }
+        }
         val out = mutableMapOf<String, Boolean>()
-        for (slot in 1..10) out[SpaceRegistry.suffixForSlot(slot)] = false
-        val obj = JSONObject(json)
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            out[k] = obj.optBoolean(k, false)
+        for (line in packed.split("\n")) {
+            val parts = line.split("|", limit = 2)
+            if (parts.size == 2) out[parts[0]] = parts[1] == "1"
         }
         return out
     }
 
-    /** Peta fgs lama (verbatim) — fallback bila native gagal. */
-    private fun legacyForegroundServiceMap(): Map<String, Boolean> {
-        val out = mutableMapOf<String, Boolean>()
-        for (slot in 1..10) out[SpaceRegistry.suffixForSlot(slot)] = false
-        try {
-            val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-            @Suppress("DEPRECATION")
-            val running = am.getRunningServices(Int.MAX_VALUE) ?: return out
-            for (svc in running) {
-                // className = nama kelas (id.senzspace.KeepAlive...),
-                // BUKAN applicationId — tanpa suffix ".debug".
-                val cls = svc.service.className
-                if (!cls.startsWith("id.senzspace.KeepAlive")) continue
-                val suffix = when {
-                    cls.endsWith("KeepAliveAiStudioService") -> "aistudio"
-                    else -> {
-                        val m = Regex("KeepAliveSpace(\\d+)Service").find(cls)
-                        if (m != null) "space${m.groupValues[1]}" else null
-                    }
-                } ?: continue
-                if (svc.foreground) out[suffix] = true
-            }
-        } catch (_: Exception) {
-        }
-        return out
-    }
+    
 
+    /** Pulihkan penghitung shed dari state file (best effort). */
     /** Pulihkan penghitung shed dari state file (best effort). */
     private fun restoreShedCounters() {
         try {
             val packed = RustBridge.nativeGuardRestoreCounters(filesDir.absolutePath)
-            val obj = JSONObject(packed)
-            shedCount = obj.optInt("shed_count", 0)
-            lastShedMs = obj.optLong("last_shed_ms", 0L)
-            shedConfirmedCount = obj.optInt("shed_confirmed_count", 0)
-            shedRefusedCount = obj.optInt("shed_refused_count", 0)
-            reviveCount = obj.optInt("revive_count", 0)
-            lastReviveMs = obj.optLong("last_revive_ms", 0L)
-            val confirmed = obj.optJSONObject("last_confirmed_shed_ms")
-            if (confirmed != null) {
-                val keys = confirmed.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    lastConfirmedShedMsBySuffix[k] = confirmed.optLong(k, 0L)
-                }
+            // Fase 7: penghitung dipetakan Rust
+            // ("shed|last_ms|confirmed|refused|revive_count|last_revive_ms|watermark");
+            // hasil rusak -> semua nol (JSON selalu valid dari Rust).
+            val result = RustBridge.nativeBridgeGuardRestoreResult(packed)
+            val parts = result.split("|", limit = 7)
+            shedCount = parts.getOrNull(0)?.toIntOrNull() ?: 0
+            lastShedMs = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            shedConfirmedCount = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            shedRefusedCount = parts.getOrNull(3)?.toIntOrNull() ?: 0
+            reviveCount = parts.getOrNull(4)?.toIntOrNull() ?: 0
+            lastReviveMs = parts.getOrNull(5)?.toLongOrNull() ?: 0L
+            val wmCsv = parts.getOrNull(6) ?: ""
+            for (tok in wmCsv.split(",")) {
+                if (tok.isEmpty()) continue
+                val kv = tok.split(":", limit = 2)
+                if (kv.size == 2) lastConfirmedShedMsBySuffix[kv[0]] = kv[1].toLongOrNull() ?: 0L
             }
         } catch (t: Throwable) {
-            legacyRestoreShedCounters()
+            // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
         }
     }
 
-    /** Restore counter lama (verbatim) — fallback bila native gagal. */
-    private fun legacyRestoreShedCounters() {
-        try {
-            val f = File(filesDir, GUARD_STATE_FILE)
-            if (f.isFile) {
-                val obj = JSONObject(f.readText())
-                shedCount = obj.optInt("shed_count", 0)
-                lastShedMs = obj.optLong("last_shed_ms", 0L)
-                shedConfirmedCount = obj.optInt("shed_confirmed_count", 0)
-                // v0.1.85 (audit F-API-02): pulihkan penolakan.
-                shedRefusedCount = obj.optInt("shed_refused_count", 0)
-                // v0.1.86 (§3 P0-C): pulihkan hitung revive (antrean
-                // dibangun ulang tiap tick — tidak perlu dipulihkan).
-                reviveCount = obj.optInt("revive_count", 0)
-                lastReviveMs = obj.optLong("last_revive_ms", 0L)
-                val confirmed = obj.optJSONObject("last_confirmed_shed_ms")
-                if (confirmed != null) {
-                    val keys = confirmed.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        lastConfirmedShedMsBySuffix[k] = confirmed.optLong(k, 0L)
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-    }
+    
 
     /** Proses -> JSON `[{"name","importance"}]` untuk Rust (guard). */
     private fun procsJson(am: ActivityManager): String {

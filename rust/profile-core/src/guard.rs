@@ -1448,4 +1448,89 @@ mod tests {
         );
         assert_eq!(keep_alive_space_suffix("KeepAliveSpaceXService"), None);
     }
+
+    #[test]
+    fn parse_json_gagal_jadi_kosong() {
+        // Procs: valid -> isi; rusak / tipe salah -> kosong.
+        let procs = parse_procs("[{\"name\":\"id.senzspace:space1\",\"importance\":100}]");
+        assert_eq!(procs.len(), 1);
+        assert_eq!(procs[0].name, "id.senzspace:space1");
+        assert_eq!(procs[0].importance, 100);
+        assert!(parse_procs("rusak").is_empty());
+        assert!(parse_procs("[]").is_empty());
+        assert!(parse_procs("[{\"name\":1}]").is_empty(), "tipe field salah -> gagal parse");
+        // Nama proses: string saja; angka -> gagal.
+        assert_eq!(parse_process_names("[\"a\",\"b\"]"), vec!["a".to_string(), "b".to_string()]);
+        assert!(parse_process_names("[1]").is_empty());
+        assert!(parse_process_names("").is_empty());
+        // Services: foreground bool.
+        let svcs = parse_services("[{\"class_name\":\"KeepAliveSpace1Service\",\"foreground\":true}]");
+        assert_eq!(svcs.len(), 1);
+        assert!(svcs[0].foreground);
+        assert!(parse_services("null").is_empty());
+        // Revive queue: int saja; string -> gagal total (bukan sebagian).
+        assert_eq!(parse_revive_queue("[3,1,2]"), vec![3, 1, 2]);
+        assert!(parse_revive_queue("[3,\"x\"]").is_empty());
+        assert!(parse_revive_queue("{}").is_empty());
+        // Registry: entri lengkap; preset default false bila hilang.
+        let reg = parse_registry("[{\"slot\":1,\"name\":\"Gigi\",\"color\":\"#fff\",\"url\":\"https://claude.ai\"}]");
+        assert_eq!(reg.len(), 1);
+        assert_eq!(reg[0].slot, 1);
+        assert!(!reg[0].preset);
+        assert!(parse_registry("rusak").is_empty());
+        assert!(parse_registry("[]").is_empty());
+        // Watermark: angka saja yang masuk; string/float/bool dibuang;
+        // bukan objek -> kosong.
+        let wm = parse_watermark("{\"space1\":100,\"space2\":\"x\",\"space3\":1.5,\"space4\":true}");
+        assert_eq!(wm.len(), 1);
+        assert_eq!(wm["space1"], 100);
+        assert!(parse_watermark("[1,2]").is_empty());
+        assert!(parse_watermark("rusak").is_empty());
+    }
+
+    #[test]
+    fn build_guard_state_json_batas() {
+        let mut counters = GuardCounters::default();
+        counters.shed_count = 2;
+        counters.last_shed_ms = 500;
+        counters.last_confirmed_shed_ms.insert("space1".to_string(), 50);
+        // Antrean diurutkan; watermark dari counters bila None.
+        let out = build_guard_state_json(1700000000000, &counters, &[3, 1, 2], None, None);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["heartbeat_ms"], 1700000000000i64);
+        assert_eq!(v["shed_count"], 2);
+        assert_eq!(v["revive_queue"], serde_json::json!([1, 2, 3]));
+        assert_eq!(v["last_confirmed_shed_ms"]["space1"], 50);
+        assert_eq!(v["fgs"], serde_json::json!({}));
+        // fgs rusak -> {}; fgs bukan objek -> {}; confirmed eksplisit menang.
+        let out2 = build_guard_state_json(0, &counters, &[], Some("rusak"), Some("{\"space2\":70}"));
+        let v2: Value = serde_json::from_str(&out2).unwrap();
+        assert_eq!(v2["fgs"], serde_json::json!({}));
+        assert_eq!(v2["last_confirmed_shed_ms"]["space2"], 70);
+        assert!(v2["last_confirmed_shed_ms"].get("space1").is_none());
+        let out3 = build_guard_state_json(0, &counters, &[], Some("[1]"), None);
+        let v3: Value = serde_json::from_str(&out3).unwrap();
+        assert_eq!(v3["fgs"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn snapshot_generating_dan_ever_opened() {
+        let dir = temp_dir();
+        // Belum ada file -> false / false.
+        assert!(!snapshot_generating(&dir, "space1"));
+        assert!(!ever_opened(&dir, "space1"));
+        // File ada tapi generating false -> false / true.
+        std::fs::write(dir.join("api-page-space1.json"), "{\"generating\":false}").unwrap();
+        assert!(!snapshot_generating(&dir, "space1"));
+        assert!(ever_opened(&dir, "space1"));
+        // generating true (string "true" juga true via opt_bool) -> true.
+        std::fs::write(dir.join("api-page-space1.json"), "{\"generating\":true}").unwrap();
+        assert!(snapshot_generating(&dir, "space1"));
+        std::fs::write(dir.join("api-page-space1.json"), "{\"generating\":\"true\"}").unwrap();
+        assert!(snapshot_generating(&dir, "space1"));
+        // JSON rusak -> false (ever_opened tetap true: file ada).
+        std::fs::write(dir.join("api-page-space1.json"), "rusak").unwrap();
+        assert!(!snapshot_generating(&dir, "space1"));
+        assert!(ever_opened(&dir, "space1"));
+    }
 }

@@ -15,7 +15,7 @@ import java.util.Locale
 object CrashLog {
     private const val FOLDER = "_log-crash"
 
-    fun folderKey(): String = FOLDER
+
 
     fun install(ctx: Context) {
         val previous = Thread.getDefaultUncaughtExceptionHandler()

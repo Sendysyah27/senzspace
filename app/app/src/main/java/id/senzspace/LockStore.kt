@@ -30,7 +30,7 @@ object LockStore {
 
     fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
 
-    fun hasPin(ctx: Context): Boolean = prefs(ctx).contains(KEY_HASH)
+
 
     private fun salt(ctx: Context): String {
         val p = prefs(ctx)
@@ -111,14 +111,7 @@ object LockStore {
         prefs(ctx).edit().putInt(KEY_ATTEMPTS, 0).apply()
     }
 
-    fun attemptsLeft(ctx: Context): Int {
-        val attempts = prefs(ctx).getInt(KEY_ATTEMPTS, 0)
-        return try {
-            RustBridge.nativeLockAttemptsLeft(attempts)
-        } catch (t: Throwable) {
-            MAX_ATTEMPTS - attempts
-        }
-    }
+
 
     fun isLockedOut(ctx: Context): Boolean {
         val until = prefs(ctx).getLong(KEY_LOCKOUT_UNTIL, 0L)
