@@ -2757,7 +2757,7 @@ abstract class BrowserActivity : AppCompatActivity() {
             runTtsModelFlow()
             return
         }
-        runTtsAutoOpenPanel(0)
+        runAdapterStep("aistudio", "auto_open", "panel", 0)
     }
 
     /** v0.1.87 - AUTO-OPEN DIALOG TTS LEWAT TOMBOL KANAN ATAS.
@@ -2767,18 +2767,76 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  model tidak ketemu". Koreksi Sendy 7 Des: JANGAN hamburger
      *  kiri atas; ketuk beneran tombol Run settings (ikon 3 garis
      *  datar / tune, pojok kanan atas).
-     *  Koordinat TERVERIFIKASI LIVE 7 Des 21:01 (layar 1080x2460,
-     *  piksel perangkat — langsung ke ttsTapAt TANPA kali scale,
-     *  berbeda dengan rect CSS dari DOM): Run settings (1010,355),
-     *  kartu model (690,595), entri "Gemini 3.8 Flash Lite TTS"
-     *  (400,1010), tutup panel X (~1000,355). Kartu "Create new
-     *  dialog" (340,1305) sudah dipakai runTtsCreateDialog.
+     *  Fase B (OpenCLI): langkah-langkahnya dideklarasikan di
+     *  registry adapter Rust (`profile-core/src/adapter.rs`,
+     *  adapter "aistudio", perintah "auto_open") — koordinat,
+     *  jeda, probe, dan decide ada di sana; Kotlin di bawah ini
+     *  HANYA tap + Handler + probe. Koordinat TERVERIFIKASI LIVE
+     *  7 Des 21:01 (layar 1080x2460, piksel perangkat — langsung
+     *  ke ttsTapAt TANPA kali scale, berbeda dengan rect CSS dari
+     *  DOM): Run settings (1010,355), kartu model (690,595),
+     *  entri "Gemini 3.8 Flash Lite TTS" (400,1010), tutup panel
+     *  X (~1000,355). Kartu "Create new dialog" (340,1305) sudah
+     *  dipakai runTtsCreateDialog.
      *  JEBAKAN: bila drawer kiri kebuka, tap (1010,355) kena scrim
      *  dan CUMA nutup drawer — panel tidak kebuka. Karena itu tiap
      *  tap DIVERIFIKASI lewat probe halaman (Rust, baca saja),
      *  dan tap diulang maks 2x. Tiap langkah gagal sesudah
      *  percobaan wajar -> ABORT lewat dump_inventory (failTts),
      *  jangan tap buta lanjut. */
+
+    /** Fase B (OpenCLI) — pelaksana generik satu langkah adapter.
+     *  Definisi langkah (tap, jeda, probe, decide, langkah berikut)
+     *  dibaca dari registry Rust (`adapter.rs`); Kotlin HANYA tap +
+     *  Handler + probe. Format packed:
+     *  `kind|tapX|tapY|delayMs|probeId|decideId|nextStep|attemptsDelta`
+     *  (decideId dibaca Rust saat decide, Kotlin tidak memakainya).
+     *  Langkah "probe": tap -> jeda -> probe JS ->
+     *  `nativeAdapterDecide` -> `applyTtsTransition`. Langkah
+     *  "next": tap -> jeda -> langkah berikut (atau "create_dialog"
+     *  = keluar adapter ke alur lama). Langkah tidak dikenal /
+     *  native gagal -> abort dump_inventory, jangan tap buta. */
+    private fun runAdapterStep(adapterId: String, command: String, stepId: String, attempts: Int) {
+        if (pendingTtsScript == null) return
+        if (checkTtsWatchdog()) return
+        val def = rustOr({ null }) { RustBridge.nativeAdapterStep(adapterId, command, stepId) } ?: run {
+            runTtsDumpInventory("adapter $adapterId/$command langkah '$stepId' tidak dikenal")
+            return
+        }
+        val p = def.split("|")
+        val kind = p.getOrNull(0) ?: ""
+        val tapX = p.getOrNull(1)?.toFloatOrNull()
+        val tapY = p.getOrNull(2)?.toFloatOrNull()
+        val delay = p.getOrNull(3)?.toLongOrNull() ?: 1200L
+        val probeId = p.getOrNull(4) ?: ""
+        val nextStep = p.getOrNull(6) ?: ""
+        val attemptsDelta = p.getOrNull(7)?.toIntOrNull() ?: 0
+        if (tapX != null && tapY != null) ttsTapAt(tapX, tapY)
+        ttsHandler.postDelayed({
+            if (pendingTtsScript == null) return@postDelayed
+            if (checkTtsWatchdog()) return@postDelayed
+            when (kind) {
+                "probe" -> {
+                    val js = when (probeId) {
+                        "panel" -> ttsAutoOpenPanelJs()
+                        "picker" -> ttsAutoOpenPickerJs()
+                        else -> ""
+                    }
+                    webView.evaluateJavascript(js) { raw ->
+                        val clean = cleanJs(raw)
+                        val t = rustOr({ "" }) { RustBridge.nativeAdapterDecide(adapterId, command, stepId, clean, (attempts + attemptsDelta).toLong()) }
+                        applyTtsTransition(t)
+                    }
+                }
+                "next" -> when (nextStep) {
+                    "create_dialog" -> runTtsCreateDialog()
+                    "" -> runTtsDumpInventory("adapter $adapterId/$command langkah '$stepId' tanpa langkah berikut")
+                    else -> runAdapterStep(adapterId, command, nextStep, attempts)
+                }
+                else -> runTtsDumpInventory("adapter $adapterId/$command langkah '$stepId' jenis '$kind' tidak dikenal")
+            }
+        }, delay)
+    }
 
     /** Probe v0.1.87: panel Run settings kebuka + id model aktif
      *  ('closed' / 'open|<id>'). */
@@ -2791,78 +2849,36 @@ abstract class BrowserActivity : AppCompatActivity() {
         return rustOr({ "" }) { RustBridge.nativeExecutorTtsAutoOpenPicker() }
     }
 
-    /** Langkah B (v0.1.87): ketuk beneran tombol Run settings
-     *  (1010,355), lalu verifikasi panel kebuka + baca model aktif.
-     *  `tapsDone` = ketuk yang sudah dilakukan sebelum panggilan
-     *  ini (0 = pertama). Tap pertama saat drawer kebuka hanya
-     *  menutup drawer — probe 'closed' lalu ketuk ulang (maks 2x). */
+    /** Langkah B (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
+     *  "panel"): ketuk beneran tombol Run settings, lalu verifikasi
+     *  panel kebuka + baca model aktif. `tapsDone` = ketuk yang
+     *  sudah dilakukan sebelum panggilan ini (0 = pertama). */
     private fun runTtsAutoOpenPanel(tapsDone: Int) {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        ttsTapAt(1010f, 355f)
-        val attempts = tapsDone + 1
-        ttsHandler.postDelayed({
-            if (pendingTtsScript == null) return@postDelayed
-            if (checkTtsWatchdog()) return@postDelayed
-            webView.evaluateJavascript(ttsAutoOpenPanelJs()) { raw ->
-                val clean = cleanJs(raw)
-                val t = rustOr({ "" }) { RustBridge.nativeOrchTtsAutoOpenPanel(clean, attempts.toLong()) }
-                applyTtsTransition(t)
-            }
-        }, 1200)
+        runAdapterStep("aistudio", "auto_open", "panel", tapsDone)
     }
 
-    /** Langkah C (v0.1.87): ketuk beneran kartu model di panel
-     *  Run settings (690,595), lalu verifikasi Model selection
-     *  kebuka + tab Starred. */
+    /** Langkah C (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
+     *  "picker"): ketuk beneran kartu model di panel Run settings,
+     *  lalu verifikasi Model selection kebuka + tab Starred. */
     private fun runTtsAutoOpenPicker() {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        ttsTapAt(690f, 595f)
-        ttsHandler.postDelayed({
-            if (pendingTtsScript == null) return@postDelayed
-            if (checkTtsWatchdog()) return@postDelayed
-            webView.evaluateJavascript(ttsAutoOpenPickerJs()) { raw ->
-                val clean = cleanJs(raw)
-                val t = rustOr({ "" }) { RustBridge.nativeOrchTtsAutoOpenPicker(clean) }
-                applyTtsTransition(t)
-            }
-        }, 1200)
+        runAdapterStep("aistudio", "auto_open", "picker", 0)
     }
 
-    /** Langkah D (v0.1.87): ketuk beneran entri "Gemini 3.8 Flash
-     *  Lite TTS" di tab Starred (400,1010). Sesudah ketuk, picker +
+    /** Langkah D (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
+     *  "pick" -> "pick_verify"): ketuk beneran entri "Gemini 3.8
+     *  Flash Lite TTS" di tab Starred; sesudah ketuk, picker +
      *  panel ketutup sendiri — verifikasi = buka lagi panel Run
      *  settings lalu baca kartu modelnya (harus Flash Lite TTS). */
     private fun runTtsAutoOpenPick() {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        ttsTapAt(400f, 1010f)
-        ttsHandler.postDelayed({
-            if (pendingTtsScript == null) return@postDelayed
-            if (checkTtsWatchdog()) return@postDelayed
-            ttsTapAt(1010f, 355f)
-            ttsHandler.postDelayed({
-                if (pendingTtsScript == null) return@postDelayed
-                if (checkTtsWatchdog()) return@postDelayed
-                webView.evaluateJavascript(ttsAutoOpenPanelJs()) { raw ->
-                    val clean = cleanJs(raw)
-                    val t = rustOr({ "" }) { RustBridge.nativeOrchTtsAutoOpenPick(clean) }
-                    applyTtsTransition(t)
-                }
-            }, 1200)
-        }, 1200)
+        runAdapterStep("aistudio", "auto_open", "pick", 0)
     }
 
-    /** Langkah E (v0.1.87): tutup panel Run settings (X ~1000,355),
-     *  lalu lanjut ke kartu "Create new dialog" (langkah lama yang
-     *  sudah terbukti: tap beneran di rect live + verifikasi
-     *  editor lewat diagnose ulang). */
+    /** Langkah E (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
+     *  "close"): tutup panel Run settings, lalu lanjut ke kartu
+     *  "Create new dialog" (langkah lama yang sudah terbukti: tap
+     *  beneran di rect live + verifikasi editor lewat diagnose ulang). */
     private fun runTtsAutoOpenClose() {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        ttsTapAt(1000f, 355f)
-        ttsHandler.postDelayed({ runTtsCreateDialog() }, 800)
+        runAdapterStep("aistudio", "auto_open", "close", 0)
     }
 
     /** Langkah 4 (v0.1.81): KETUK BENERAN kartu "Create new dialog",

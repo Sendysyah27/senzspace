@@ -986,6 +986,36 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiErrJson(
     new_jstring(&mut env, &api_http::err_json(&message))
 }
 
+/// JNI: `RustBridge.nativeApiEnvelopeOk(dataJson)` — envelope sukses
+/// kontrak HTTP v1 (Fase A): `{"ok":true,"v":1,"data":<dataJson>}`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiEnvelopeOk(
+    mut env: JNIEnv,
+    _class: JClass,
+    data_json: JString,
+) -> jstring {
+    let Some(data_json) = get_string(&mut env, &data_json) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_routes::envelope_ok(&data_json))
+}
+
+/// JNI: `RustBridge.nativeApiErrorEnvelope(httpStatus, message)` —
+/// envelope gagal kontrak HTTP v1 (Fase A): kode mesin + hint
+/// dipetakan dari (kode HTTP, pesan lama) di `api_routes::error_envelope`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiErrorEnvelope(
+    mut env: JNIEnv,
+    _class: JClass,
+    http_status: jint,
+    message: JString,
+) -> jstring {
+    let Some(message) = get_string(&mut env, &message) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_routes::error_envelope(http_status, &message))
+}
+
 /// JNI: `RustBridge.nativeApiResponseHead(status, contentType, bodyLen)`.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiResponseHead(
@@ -4371,7 +4401,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherDisplayUrl(
 
 // ---- Fase 7: orchestrator / api_dispatch / bridge ----
 
-use profile_core::{api_dispatch, bridge, orchestrator};
+use profile_core::{adapter, api_dispatch, bridge, orchestrator};
 
 // ---- orchestrator ----
 
@@ -4561,6 +4591,55 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsAutoOpenPick(
         return std::ptr::null_mut();
     };
     let out = orchestrator::tts_auto_open_pick(&probe);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeAdapterStep(adapterId, command, step)` —
+/// definisi langkah adapter packed (Fase B) atau null bila adapter /
+/// perintah / langkah tidak dikenal (Kotlin abort dump_inventory).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeAdapterStep(
+    mut env: JNIEnv,
+    _class: JClass,
+    adapter_id: JString,
+    command: JString,
+    step: JString,
+) -> jstring {
+    let (Some(adapter_id), Some(command), Some(step)) = (
+        get_string(&mut env, &adapter_id),
+        get_string(&mut env, &command),
+        get_string(&mut env, &step),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match adapter::adapter_step_packed(&adapter_id, &command, &step) {
+        Some(packed) => new_jstring(&mut env, &packed),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JNI: `RustBridge.nativeAdapterDecide(adapterId, command, step, probe, attempts)` —
+/// teruskan hasil probe ke fungsi keputusan Rust adapter itu (Fase B);
+/// balasan = transisi packed `next|arg|tries|delay|kind|flags|text`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeAdapterDecide(
+    mut env: JNIEnv,
+    _class: JClass,
+    adapter_id: JString,
+    command: JString,
+    step: JString,
+    probe: JString,
+    attempts: jlong,
+) -> jstring {
+    let (Some(adapter_id), Some(command), Some(step), Some(probe)) = (
+        get_string(&mut env, &adapter_id),
+        get_string(&mut env, &command),
+        get_string(&mut env, &step),
+        get_string(&mut env, &probe),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let out = adapter::adapter_decide(&adapter_id, &command, &step, &probe, attempts);
     new_jstring(&mut env, &out)
 }
 

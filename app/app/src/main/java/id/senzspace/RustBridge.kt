@@ -246,6 +246,14 @@ object RustBridge {
     @JvmStatic
     external fun nativeApiErrJson(message: String): String
 
+    /** Envelope sukses kontrak HTTP v1 (Fase A): `{"ok":true,"v":1,"data":<dataJson>}`. */
+    @JvmStatic
+    external fun nativeApiEnvelopeOk(dataJson: String): String
+
+    /** Envelope gagal kontrak HTTP v1 (Fase A): kode mesin + hint dari (kode HTTP, pesan). */
+    @JvmStatic
+    external fun nativeApiErrorEnvelope(httpStatus: Int, message: String): String
+
     /** Head respons HTTP (status line + Content-Type + Content-Length + Connection: close). */
     @JvmStatic
     external fun nativeApiResponseHead(status: Int, contentType: String, bodyLen: Long): String
@@ -1253,6 +1261,14 @@ object RustBridge {
 
     @JvmStatic
     external fun nativeOrchTtsAutoOpenPick(probe: String): String
+
+    /** Definisi langkah adapter packed (Fase B) atau null bila tidak dikenal. */
+    @JvmStatic
+    external fun nativeAdapterStep(adapterId: String, command: String, step: String): String?
+
+    /** Teruskan hasil probe ke fungsi keputusan adapter (Fase B); balasan transisi packed. */
+    @JvmStatic
+    external fun nativeAdapterDecide(adapterId: String, command: String, step: String, probe: String, attempts: Long): String
 
     @JvmStatic
     external fun nativeOrchTtsCreateDialog(valid: Boolean, label: String, cx: Long, cy: Long, attempts: Long): String

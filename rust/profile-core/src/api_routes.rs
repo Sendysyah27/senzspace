@@ -98,6 +98,102 @@ pub fn parse_fail_envelope() -> String {
     json!({"ok": false, "parse_fail": true}).to_string()
 }
 
+// ================= KONTRAK RESPONS HTTP v1 (Fase A, pola OpenCLI) =================
+// Envelope HTTP — JANGAN dikacaukan dengan envelope validator di atas
+// (`fail_envelope`: `{"ok":false,"code":N,"message":"..."}` — itu
+// envelope INTERNAL Rust -> Kotlin untuk hasil validasi, dibaca
+// `parseValidation` di ApiServer, BUKAN respons HTTP).
+// Envelope HTTP v1 membungkus SEMUA respons JSON ApiServer
+// (diterapkan sekali di `ApiServer.sendJson` + `errJson`, bukan
+// per-endpoint): sukses `{"ok":true,"v":1,"data":{...}}`, gagal
+// `{"ok":false,"v":1,"error":{"code":..,"message":..,"hint":..}}`.
+// Isi "data" = payload lama tiap endpoint APA ADANYA (kunci + nilai
+// + urutan tidak berubah; /status tetap tanpa field "version" —
+// bukti Rust-live adalah kunci alfabetis serde_json). "v" naik
+// bila bentuk envelope berubah. /download + /thumb (biner) TIDAK
+// dibungkus.
+
+/// Versi kontrak respons HTTP.
+pub const CONTRACT_VERSION: i64 = 1;
+
+/// Envelope sukses: `data_json` disisipkan verbatim sebagai "data".
+pub fn envelope_ok(data_json: &str) -> String {
+    format!(
+        "{{\"ok\":true,\"v\":{},\"data\":{}}}",
+        CONTRACT_VERSION, data_json
+    )
+}
+
+/// Envelope gagal: kode mesin stabil + pesan manusiawi + hint langkah berikut.
+pub fn envelope_err(code: &str, message: &str, hint: &str) -> String {
+    let q = |s: &str| serde_json::to_string(s).unwrap();
+    format!(
+        "{{\"ok\":false,\"v\":{},\"error\":{{\"code\":{},\"message\":{},\"hint\":{}}}}}",
+        CONTRACT_VERSION,
+        q(code),
+        q(message),
+        q(hint)
+    )
+}
+
+/// Petakan (kode HTTP, pesan error lama) -> envelope gagal v1.
+/// Kode hanya untuk kegagalan NYATA di ApiServer (bukan inventaris
+/// fiktif): auth, rate limit, sibuk, body, rute/slot/file/folder
+/// tidak ketemu, chunked, validasi, internal.
+pub fn error_envelope(http_status: i32, message: &str) -> String {
+    let (code, hint): (&str, &str) = match http_status {
+        401 => (
+            "UNAUTHORIZED",
+            "Periksa token Bearer (Pengaturan → API Kontrol), lalu kirim ulang.",
+        ),
+        429 => (
+            "RATE_LIMITED",
+            "Tunggu 60 detik lalu coba lagi dengan token yang benar.",
+        ),
+        503 => (
+            "SERVER_BUSY",
+            "Server sedang sibuk — tunggu sebentar lalu coba lagi.",
+        ),
+        413 => (
+            "BODY_TOO_LARGE",
+            "Perkecil body (batas 1 MB JSON, 100 MB upload) lalu kirim ulang.",
+        ),
+        404 if message.contains("no Space on slot") => (
+            "SLOT_NOT_FOUND",
+            "Periksa nomor slot 1–10 di /spaces lalu kirim ulang.",
+        ),
+        404 if message.contains("thumbnail") => (
+            "NOT_FOUND",
+            "Thumbnail belum ada — buka Space-nya dulu supaya thumbnail dibuat.",
+        ),
+        404 if message.contains("file") || message.contains("folder") => (
+            "NOT_FOUND",
+            "Periksa nama space + path, lalu coba lagi.",
+        ),
+        404 => (
+            "NOT_FOUND",
+            "Periksa method dan path — rute itu tidak dikenal server ini.",
+        ),
+        400 if message.contains("chunked") => (
+            "UNSUPPORTED_TRANSFER_ENCODING",
+            "Kirim body dengan Content-Length, bukan chunked.",
+        ),
+        400 => (
+            "BAD_REQUEST",
+            "Periksa isi body JSON (slot, file, url) lalu kirim ulang.",
+        ),
+        500 => (
+            "INTERNAL",
+            "Coba lagi; bila tetap gagal, periksa log API di app.",
+        ),
+        _ => (
+            "INTERNAL",
+            "Coba lagi; bila tetap gagal, periksa log API di app.",
+        ),
+    };
+    envelope_err(code, message, hint)
+}
+
 /// Entri registry minimal yang dibutuhkan validator (slot + nama +
 /// url). Diambil dari JSON registry efektif (SpaceRegistry.loadJson).
 #[derive(Debug, Clone)]
@@ -1700,5 +1796,64 @@ mod tests {
         );
         assert!(!api_log_should_rotate(1024 * 1024));
         assert!(api_log_should_rotate(1024 * 1024 + 1));
+    }
+
+    #[test]
+    fn envelope_ok_data_verbatim() {
+        // Isi "data" disisipkan verbatim — kunci + nilai + urutan
+        // payload lama tidak berubah; envelope hanya di luarnya.
+        assert_eq!(
+            envelope_ok(r#"{"app":"SenzSpace","build":92}"#),
+            r#"{"ok":true,"v":1,"data":{"app":"SenzSpace","build":92}}"#
+        );
+        // /status: tanpa field "version", kunci alfabetis tetap.
+        let s = envelope_ok(r#"{"app":"SenzSpace","build":92,"guard_heartbeat_age_sec":24}"#);
+        assert!(s.starts_with(r#"{"ok":true,"v":1,"data":{"#));
+        assert!(!s.contains("\"version\""));
+        // Data kosong / array tetap verbatim.
+        assert_eq!(envelope_ok("{}"), r#"{"ok":true,"v":1,"data":{}}"#);
+        assert_eq!(envelope_ok("[1,2]"), r#"{"ok":true,"v":1,"data":[1,2]}"#);
+    }
+
+    #[test]
+    fn envelope_err_bentuk() {
+        assert_eq!(
+            envelope_err("BAD_REQUEST", "teks kosong", "Periksa isi body lalu kirim ulang."),
+            r#"{"ok":false,"v":1,"error":{"code":"BAD_REQUEST","message":"teks kosong","hint":"Periksa isi body lalu kirim ulang."}}"#
+        );
+        // Pesan + hint di-escape JSON (kutip / newline).
+        let e = envelope_err("INTERNAL", "a\"b\nc", "h\"i");
+        assert_eq!(
+            e,
+            r#"{"ok":false,"v":1,"error":{"code":"INTERNAL","message":"a\"b\nc","hint":"h\"i"}}"#
+        );
+    }
+
+    #[test]
+    fn error_envelope_pemetaan() {
+        // Auth + rate limit + sibuk + body.
+        assert!(error_envelope(401, "unauthorized").contains("\"code\":\"UNAUTHORIZED\""));
+        assert!(error_envelope(429, "terlalu banyak percobaan auth").contains("\"code\":\"RATE_LIMITED\""));
+        assert!(error_envelope(503, "server sibuk").contains("\"code\":\"SERVER_BUSY\""));
+        assert!(error_envelope(413, "body terlalu besar").contains("\"code\":\"BODY_TOO_LARGE\""));
+        // 404: slot (validator + entryOr404, pesan sama) vs file/folder
+        // vs thumbnail vs rute tidak dikenal.
+        assert!(error_envelope(404, "no Space on slot 3").contains("\"code\":\"SLOT_NOT_FOUND\""));
+        assert!(error_envelope(404, "file _inbox tidak ketemu: x").contains("\"code\":\"NOT_FOUND\""));
+        assert!(error_envelope(404, "folder tidak ketemu").contains("\"code\":\"NOT_FOUND\""));
+        assert!(error_envelope(404, "thumbnail tidak ada").contains("\"code\":\"NOT_FOUND\""));
+        assert!(error_envelope(404, "rute tidak dikenal").contains("\"code\":\"NOT_FOUND\""));
+        // 400: chunked dibedakan dari validasi umum.
+        assert!(error_envelope(400, "transfer-encoding chunked tidak didukung")
+            .contains("\"code\":\"UNSUPPORTED_TRANSFER_ENCODING\""));
+        assert!(error_envelope(400, "teks kosong / terlalu panjang").contains("\"code\":\"BAD_REQUEST\""));
+        assert!(error_envelope(400, "bad request").contains("\"code\":\"BAD_REQUEST\""));
+        // 500 + kode tak dikenal -> INTERNAL.
+        assert!(error_envelope(500, "internal error").contains("\"code\":\"INTERNAL\""));
+        assert!(error_envelope(418, "aneh").contains("\"code\":\"INTERNAL\""));
+        // Pesan asli dipertahankan di "message", hint terisi.
+        let e = error_envelope(404, "no Space on slot 3");
+        assert!(e.contains("\"message\":\"no Space on slot 3\""));
+        assert!(e.contains("\"hint\":\"Periksa nomor slot"));
     }
 }

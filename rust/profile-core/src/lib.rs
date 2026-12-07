@@ -54,7 +54,14 @@
 //! - [`bridge`]: gerbang jembatan JS, watchdog TTS, penulis status,
 //!   validasi consume Studio, parse hasil guard (`BrowserActivity.kt`,
 //!   `WatchdogGuardService.kt`, `KeepAliveService.kt`).
+//!
+//! Modul Fase A+B (OpenCLI):
+//! - [`adapter`]: manifest + registry adapter per situs (langkah
+//!   deklaratif tap/probe/verifikasi); adapter pertama `"aistudio"`
+//!   = migrasi alur TTS slot 7 v0.1.87. Kontrak HTTP v1 ada di
+//!   [`api_routes`] (`envelope_ok` / `envelope_err` / `error_envelope`).
 
+pub mod adapter;
 pub mod api_dispatch;
 pub mod api_http;
 pub mod api_routes;

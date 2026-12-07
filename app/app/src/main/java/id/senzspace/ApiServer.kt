@@ -216,7 +216,7 @@ class ApiServer(private val ctx: Context) {
                         // lapisan aplikasi di atasnya: 4 worker + 8.)
                         if (inFlight.get() >= MAX_IN_FLIGHT) {
                             try {
-                                send(client, 503, "application/json", errJson("server sibuk"))
+                                send(client, 503, "application/json", errJson(503, "server sibuk"))
                             } catch (_: Exception) {
                             }
                             try {
@@ -303,7 +303,7 @@ class ApiServer(private val ctx: Context) {
             } else {
                 val parts = requestLine.split(" ")
                 if (parts.size < 2) {
-                    send(client, 400, "application/json", errJson("bad request"))
+                    send(client, 400, "application/json", errJson(400, "bad request"))
                     return
                 }
                 method = parts[0].uppercase()
@@ -319,7 +319,7 @@ class ApiServer(private val ctx: Context) {
                 if (line.isEmpty()) break
                 headerCount++
                 if (headerCount > MAX_HEADERS) {
-                    send(client, 400, "application/json", errJson("too many headers"))
+                    send(client, 400, "application/json", errJson(400, "too many headers"))
                     return
                 }
                 val idx = line.indexOf(':')
@@ -346,11 +346,11 @@ class ApiServer(private val ctx: Context) {
                 // dibatasi — cek token dulu; yang gagal saja kena
                 // blokir 429 (10 gagal dalam 60 dtk -> blokir 60 dtk).
                 if (isAuthRateLimited()) {
-                    send(client, 429, "application/json", errJson("terlalu banyak percobaan auth"))
+                    send(client, 429, "application/json", errJson(429, "terlalu banyak percobaan auth"))
                     return
                 }
                 recordFailedAuth()
-                send(client, 401, "application/json", errJson("unauthorized"))
+                send(client, 401, "application/json", errJson(401, "unauthorized"))
                 return
             }
             // v0.1.85 (audit F-API-04): chunked TIDAK didukung —
@@ -362,7 +362,7 @@ class ApiServer(private val ctx: Context) {
                 headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
             }
             if (isChunked) {
-                send(client, 400, "application/json", errJson("transfer-encoding chunked tidak didukung"))
+                send(client, 400, "application/json", errJson(400, "transfer-encoding chunked tidak didukung"))
                 return
             }
             val query = if (qIdx >= 0) parseQuery(rawTarget.substring(qIdx + 1)) else emptyMap()
@@ -373,11 +373,11 @@ class ApiServer(private val ctx: Context) {
                 headers["content-length"]?.toIntOrNull() ?: 0
             }
             if (contentLength < 0) {
-                send(client, 400, "application/json", errJson("bad content-length"))
+                send(client, 400, "application/json", errJson(400, "bad content-length"))
                 return
             }
             if (contentLength > bodyCapFor(method, path)) {
-                send(client, 413, "application/json", errJson("body terlalu besar"))
+                send(client, 413, "application/json", errJson(413, "body terlalu besar"))
                 return
             }
             // v0.1.85 (audit CODE-03): /upload TIDAK lewat jalur
@@ -401,7 +401,7 @@ class ApiServer(private val ctx: Context) {
                 ByteArray(contentLength)
             } catch (e: OutOfMemoryError) {
                 Log.e(TAG, "handle: alokasi body gagal (OOM)")
-                send(client, 500, "application/json", errJson("internal error"))
+                send(client, 500, "application/json", errJson(500, "internal error"))
                 return
             }
             var read = 0
@@ -416,13 +416,13 @@ class ApiServer(private val ctx: Context) {
         } catch (e: OutOfMemoryError) {
             Log.e(TAG, "handle OOM: ${e.message}")
             try {
-                send(client, 500, "application/json", errJson("internal error"))
+                send(client, 500, "application/json", errJson(500, "internal error"))
             } catch (_: Exception) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "handle gagal: ${e.message}")
             try {
-                send(client, 500, "application/json", errJson("internal error"))
+                send(client, 500, "application/json", errJson(500, "internal error"))
             } catch (_: Exception) {
             }
         } finally {
@@ -476,7 +476,7 @@ class ApiServer(private val ctx: Context) {
         } else {
             // Fase 7: Rust tidak menjawab — 500 jujur, jangan
             // validasi ulang di Kotlin (aturan sudah di Rust).
-            send(client, 500, "application/json", errJson("internal error"))
+            send(client, 500, "application/json", errJson(500, "internal error"))
             return
         }
         val dir = FileStore.folderDir(ctx, folder)
@@ -484,13 +484,13 @@ class ApiServer(private val ctx: Context) {
         val dest = try {
             FileStore.uniqueFile(dir, name)
         } catch (e: IllegalArgumentException) {
-            send(client, 400, "application/json", errJson("nama file tidak valid"))
+            send(client, 400, "application/json", errJson(400, "nama file tidak valid"))
             return
         }
         val out = try {
             java.io.FileOutputStream(dest)
         } catch (e: Exception) {
-            send(client, 500, "application/json", errJson("internal error"))
+            send(client, 500, "application/json", errJson(500, "internal error"))
             return
         }
         var written = 0L
@@ -511,18 +511,18 @@ class ApiServer(private val ctx: Context) {
                 out.write(buf, 0, n)
             }
             if (written > MAX_BODY_UPLOAD) {
-                send(client, 413, "application/json", errJson(reason))
+                send(client, 413, "application/json", errJson(413, reason))
                 return
             }
             if (written < contentLength) {
-                send(client, 400, "application/json", errJson("body tidak lengkap"))
+                send(client, 400, "application/json", errJson(400, "body tidak lengkap"))
                 return
             }
             ok = true
         } catch (e: Exception) {
             Log.w(TAG, "handleUpload gagal: ${e.message}")
             try {
-                send(client, 500, "application/json", errJson("internal error"))
+                send(client, 500, "application/json", errJson(500, "internal error"))
             } catch (_: Exception) {
             }
             return
@@ -571,8 +571,26 @@ class ApiServer(private val ctx: Context) {
 
     
 
+    /** Fase A (OpenCLI) — SATU-SATUNYA corong balasan JSON: sukses
+     *  dibungkus `{"ok":true,"v":1,"data":{...}}`, gagal (non-2xx
+     *  dengan field "error") dibungkus
+     *  `{"ok":false,"v":1,"error":{code,message,hint}}` (Rust:
+     *  `api_routes::envelope_ok` / `error_envelope`). Isi "data" =
+     *  objek lama apa adanya. /download + /thumb (biner) TIDAK lewat
+     *  sini dan tidak dibungkus. Native gagal -> kirim mentah. */
     private fun sendJson(client: Socket, code: Int, obj: JSONObject) {
-        send(client, code, "application/json", obj.toString().toByteArray(Charsets.UTF_8))
+        val body = try {
+            if (code in 200..299) {
+                RustBridge.nativeApiEnvelopeOk(obj.toString())
+            } else {
+                val msg = obj.optString("error", "")
+                if (msg.isNotEmpty()) RustBridge.nativeApiErrorEnvelope(code, msg)
+                else RustBridge.nativeApiEnvelopeOk(obj.toString())
+            }
+        } catch (_: Throwable) {
+            obj.toString()
+        }
+        send(client, code, "application/json", body.toByteArray(Charsets.UTF_8))
     }
 
     // ---------- Delegasi Rust (fase 2) ----------
@@ -670,9 +688,12 @@ class ApiServer(private val ctx: Context) {
         return emptyMap()
     }
 
-    private fun errJson(msg: String): ByteArray {
+    /** Fase A (OpenCLI): error transport dibungkus envelope gagal
+     *  kontrak v1 (Rust `api_routes::error_envelope`); native gagal
+     *  -> bentuk lama `{"error":"..."}`. */
+    private fun errJson(code: Int, msg: String): ByteArray {
         return try {
-            RustBridge.nativeApiErrJson(msg).toByteArray(Charsets.UTF_8)
+            RustBridge.nativeApiErrorEnvelope(code, msg).toByteArray(Charsets.UTF_8)
         } catch (_: Throwable) {
             ("{\"error\":\"" + msg.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}").toByteArray(Charsets.UTF_8)
         }
