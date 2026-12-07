@@ -2521,6 +2521,18 @@ jni_str1!(
     executor_js::tts_pick_model_entry_js(&model)
 );
 
+// JNI: `RustBridge.nativeExecutorTtsAutoOpenPanel()` — JS probe panel Run settings (v0.1.87).
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsAutoOpenPanel,
+    executor_js::tts_auto_open_panel_js()
+);
+
+// JNI: `RustBridge.nativeExecutorTtsAutoOpenPicker()` — JS probe Model selection (v0.1.87).
+jni_str0!(
+    Java_id_senzspace_RustBridge_nativeExecutorTtsAutoOpenPicker,
+    executor_js::tts_auto_open_picker_js()
+);
+
 // JNI: `RustBridge.nativeExecutorTtsCreateDialog()` — JS klik "Create new dialog".
 jni_str0!(
     Java_id_senzspace_RustBridge_nativeExecutorTtsCreateDialog,
@@ -4507,6 +4519,48 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsPickModelEntry(
         return std::ptr::null_mut();
     };
     let out = orchestrator::tts_pick_model_entry(&picked, &want);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsAutoOpenPanel(probe, attempts)` — `orchestrator::tts_auto_open_panel` (v0.1.87).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsAutoOpenPanel(
+    mut env: JNIEnv,
+    _class: JClass,
+    probe: JString, attempts: jlong,
+) -> jstring {
+    let Some(probe) = get_string(&mut env, &probe) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_auto_open_panel(&probe, attempts);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsAutoOpenPicker(probe)` — `orchestrator::tts_auto_open_picker` (v0.1.87).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsAutoOpenPicker(
+    mut env: JNIEnv,
+    _class: JClass,
+    probe: JString,
+) -> jstring {
+    let Some(probe) = get_string(&mut env, &probe) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_auto_open_picker(&probe);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeOrchTtsAutoOpenPick(probe)` — `orchestrator::tts_auto_open_pick` (v0.1.87).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchTtsAutoOpenPick(
+    mut env: JNIEnv,
+    _class: JClass,
+    probe: JString,
+) -> jstring {
+    let Some(probe) = get_string(&mut env, &probe) else {
+        return std::ptr::null_mut();
+    };
+    let out = orchestrator::tts_auto_open_pick(&probe);
     new_jstring(&mut env, &out)
 }
 

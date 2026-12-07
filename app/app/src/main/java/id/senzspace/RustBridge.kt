@@ -636,6 +636,14 @@ object RustBridge {
     @JvmStatic
     external fun nativeExecutorTtsPickModelEntry(model: String): String
 
+    /** JS probe panel Run settings v0.1.87 (baca saja, tanpa klik). */
+    @JvmStatic
+    external fun nativeExecutorTtsAutoOpenPanel(): String
+
+    /** JS probe Model selection v0.1.87 (baca saja, tanpa klik). */
+    @JvmStatic
+    external fun nativeExecutorTtsAutoOpenPicker(): String
+
     /** JS klik "Create new dialog". */
     @JvmStatic
     external fun nativeExecutorTtsCreateDialog(): String
@@ -1236,6 +1244,15 @@ object RustBridge {
 
     @JvmStatic
     external fun nativeOrchTtsPickModelEntry(picked: String, want: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsAutoOpenPanel(probe: String, attempts: Long): String
+
+    @JvmStatic
+    external fun nativeOrchTtsAutoOpenPicker(probe: String): String
+
+    @JvmStatic
+    external fun nativeOrchTtsAutoOpenPick(probe: String): String
 
     @JvmStatic
     external fun nativeOrchTtsCreateDialog(valid: Boolean, label: String, cx: Long, cy: Long, attempts: Long): String

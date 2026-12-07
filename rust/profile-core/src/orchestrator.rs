@@ -285,6 +285,132 @@ pub fn tts_pick_model_entry(picked: &str, want: &str) -> String {
     }
 }
 
+/// `runTtsAutoOpenPanel` (v0.1.87): verifikasi langkah B auto-open —
+/// panel Run settings kebuka (`probe` = `"open|<id model>"`) atau
+/// belum (`"closed"`). `attempts` = ketuk yang sudah dilakukan
+/// (termasuk yang barusan). Panel kebuka + model sudah Flash Lite
+/// TTS -> tutup panel; panel kebuka + model lain -> buka pilihan
+/// model; panel ketutup -> ketuk lagi (maks 2 ketuk total).
+pub fn tts_auto_open_panel(probe: &str, attempts: i64) -> String {
+    if let Some(id) = probe.strip_prefix("open|") {
+        if id.to_lowercase().contains("lite") {
+            pack(
+                "auto_open_close",
+                "",
+                0,
+                0,
+                "running",
+                "",
+                "model TTS sudah Gemini 3.8 Flash Lite TTS - menutup panel Run settings",
+            )
+        } else {
+            pack(
+                "auto_open_picker",
+                "",
+                0,
+                0,
+                "running",
+                "",
+                &format!(
+                    "panel Run settings kebuka (model: {}) - membuka pilihan model",
+                    if id.is_empty() { "?" } else { id }
+                ),
+            )
+        }
+    } else if attempts < 2 {
+        pack(
+            "auto_open_panel",
+            "",
+            attempts,
+            1200,
+            "running",
+            "",
+            &format!(
+                "panel Run settings belum kebuka (ketuk {}/2) - ketuk lagi tombol kanan atas",
+                attempts
+            ),
+        )
+    } else {
+        pack(
+            "dump_inventory",
+            "panel Run settings tidak kebuka sesudah 2 ketuk tombol kanan atas",
+            0,
+            0,
+            "none",
+            "",
+            "",
+        )
+    }
+}
+
+/// `runTtsAutoOpenPicker` (v0.1.87): verifikasi langkah C auto-open —
+/// Model selection kebuka + tab Starred (`probe == "1"`) atau tidak.
+pub fn tts_auto_open_picker(probe: &str) -> String {
+    if probe == "1" {
+        pack(
+            "auto_open_pick",
+            "",
+            0,
+            0,
+            "running",
+            "",
+            "Model selection kebuka (tab Starred) - memilih model TTS",
+        )
+    } else {
+        pack(
+            "dump_inventory",
+            "Model selection tidak kebuka sesudah ketuk kartu model",
+            0,
+            0,
+            "none",
+            "",
+            "",
+        )
+    }
+}
+
+/// `runTtsAutoOpenPick` (v0.1.87): verifikasi langkah D auto-open —
+/// sesudah ketuk entri model + buka lagi panel, kartu panel harus
+/// menunjukkan Flash Lite TTS (`probe` = `"open|<id model>"`).
+pub fn tts_auto_open_pick(probe: &str) -> String {
+    if let Some(id) = probe.strip_prefix("open|") {
+        if id.to_lowercase().contains("lite") {
+            pack(
+                "auto_open_close",
+                "",
+                0,
+                0,
+                "running",
+                "",
+                &format!("model TTS dipilih: {} - menutup panel Run settings", id),
+            )
+        } else {
+            pack(
+                "dump_inventory",
+                &format!(
+                    "model TTS tidak berubah jadi Flash Lite TTS sesudah dipilih ({})",
+                    if id.is_empty() { "?" } else { id }
+                ),
+                0,
+                0,
+                "none",
+                "",
+                "",
+            )
+        }
+    } else {
+        pack(
+            "dump_inventory",
+            "panel Run settings tidak kebuka sesudah pilih model",
+            0,
+            0,
+            "none",
+            "",
+            "",
+        )
+    }
+}
+
 /// `runTtsCreateDialog`: kartu "Create new dialog" ketemu (`valid`)
 /// atau tidak. `cx`/`cy` = titik tap (CSS px x scale, dibulatkan Kotlin).
 pub fn tts_create_dialog(valid: bool, label: &str, cx: i64, cy: i64, attempts: i64) -> String {
@@ -1295,6 +1421,74 @@ mod tests {
         let p = tts_pick_model_entry("", "Gemini X");
         assert_eq!(fields(&p)[0], "dump_menu");
         assert_eq!(fields(&p)[1], "Gemini X");
+    }
+
+    #[test]
+    fn tts_auto_open_panel_picker_pick() {
+        // Panel kebuka + model sudah Flash Lite TTS -> tutup panel.
+        expect(
+            &tts_auto_open_panel("open|gemini-3.8-flash-lite-tts", 1),
+            "auto_open_close",
+            "",
+            0,
+            0,
+            "running",
+            "",
+            "model TTS sudah Gemini 3.8 Flash Lite TTS - menutup panel Run settings",
+        );
+        // Panel kebuka + model lain -> buka pilihan model.
+        expect(
+            &tts_auto_open_panel("open|gemini-3.8-flash-tts", 1),
+            "auto_open_picker",
+            "",
+            0,
+            0,
+            "running",
+            "",
+            "panel Run settings kebuka (model: gemini-3.8-flash-tts) - membuka pilihan model",
+        );
+        // Panel kebuka + id kosong -> tetap buka pilihan model.
+        assert_eq!(fields(&tts_auto_open_panel("open|", 1))[0], "auto_open_picker");
+        // Panel ketutup sesudah ketuk 1 -> ketuk lagi (tries = ketuk sudah).
+        expect(
+            &tts_auto_open_panel("closed", 1),
+            "auto_open_panel",
+            "",
+            1,
+            1200,
+            "running",
+            "",
+            "panel Run settings belum kebuka (ketuk 1/2) - ketuk lagi tombol kanan atas",
+        );
+        // Panel ketutup sesudah ketuk 2 -> gagal jujur.
+        assert_eq!(fields(&tts_auto_open_panel("closed", 2))[0], "dump_inventory");
+        assert!(tts_auto_open_panel("closed", 2).contains("tidak kebuka sesudah 2 ketuk tombol kanan atas"));
+        // Picker kebuka -> pilih entri; tidak kebuka -> gagal jujur.
+        expect(
+            &tts_auto_open_picker("1"),
+            "auto_open_pick",
+            "",
+            0,
+            0,
+            "running",
+            "",
+            "Model selection kebuka (tab Starred) - memilih model TTS",
+        );
+        assert_eq!(fields(&tts_auto_open_picker("0"))[0], "dump_inventory");
+        // Sesudah pilih: panel tunjuk Flash Lite TTS -> tutup panel.
+        expect(
+            &tts_auto_open_pick("open|gemini-3.8-flash-lite-tts"),
+            "auto_open_close",
+            "",
+            0,
+            0,
+            "running",
+            "",
+            "model TTS dipilih: gemini-3.8-flash-lite-tts - menutup panel Run settings",
+        );
+        // Sesudah pilih: model tetap lain / panel ketutup -> gagal jujur.
+        assert_eq!(fields(&tts_auto_open_pick("open|gemini-3.8-flash-tts"))[0], "dump_inventory");
+        assert_eq!(fields(&tts_auto_open_pick("closed"))[0], "dump_inventory");
     }
 
     #[test]

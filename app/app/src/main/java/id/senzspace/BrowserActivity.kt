@@ -2055,7 +2055,11 @@ abstract class BrowserActivity : AppCompatActivity() {
         val call: () -> Unit = when (t.next) {
             "style" -> ::runTtsStyle
             "speaker" -> ::runTtsSpeaker
-            "model_flow" -> ::runTtsModelFlow
+            "model_flow" -> ::runTtsAutoOpen
+            "auto_open_panel" -> { { runTtsAutoOpenPanel(t.tries) } }
+            "auto_open_picker" -> ::runTtsAutoOpenPicker
+            "auto_open_pick" -> ::runTtsAutoOpenPick
+            "auto_open_close" -> ::runTtsAutoOpenClose
             "create_dialog" -> ::runTtsCreateDialog
             "pick_model_card" -> ::runTtsPickModelCard
             "pick_model_entry" -> ::runTtsPickModelEntry
@@ -2736,6 +2740,129 @@ abstract class BrowserActivity : AppCompatActivity() {
                 }
             }
         }, 1000)
+    }
+
+    /** v0.1.87 - PINTU MASUK AUTO-OPEN DIALOG TTS SLOT 7.
+     *  Dipanggil saat diagnose bilang "model_flow" (editor belum
+     *  kebuka, kartu "Create new dialog" tidak ada, tombol Run
+     *  settings terbukti terlihat). HANYA slot 7 (suffix
+     *  "aistudio"); slot lain tetap alur model lama (klik JS di
+     *  runTtsModelFlow). Bila editor SUDAH kebuka, diagnose
+     *  mengembalikan "editor" dan fungsi ini tidak pernah dipanggil
+     *  — tidak ada tap apa pun di jalur itu. */
+    private fun runTtsAutoOpen() {
+        if (pendingTtsScript == null) return
+        if (checkTtsWatchdog()) return
+        if (dataDirectorySuffix != "aistudio") {
+            runTtsModelFlow()
+            return
+        }
+        runTtsAutoOpenPanel(0)
+    }
+
+    /** v0.1.87 - AUTO-OPEN DIALOG TTS LEWAT TOMBOL KANAN ATAS.
+     *  Alur model lama (v0.1.41) klik tombol Run settings + kartu
+     *  model + entri model lewat JS .click() — klik sintetis itu
+     *  tidak membuka panel di UI baru, jadi alur mentok di "kartu
+     *  model tidak ketemu". Koreksi Sendy 7 Des: JANGAN hamburger
+     *  kiri atas; ketuk beneran tombol Run settings (ikon 3 garis
+     *  datar / tune, pojok kanan atas).
+     *  Koordinat TERVERIFIKASI LIVE 7 Des 21:01 (layar 1080x2460,
+     *  piksel perangkat — langsung ke ttsTapAt TANPA kali scale,
+     *  berbeda dengan rect CSS dari DOM): Run settings (1010,355),
+     *  kartu model (690,595), entri "Gemini 3.8 Flash Lite TTS"
+     *  (400,1010), tutup panel X (~1000,355). Kartu "Create new
+     *  dialog" (340,1305) sudah dipakai runTtsCreateDialog.
+     *  JEBAKAN: bila drawer kiri kebuka, tap (1010,355) kena scrim
+     *  dan CUMA nutup drawer — panel tidak kebuka. Karena itu tiap
+     *  tap DIVERIFIKASI lewat probe halaman (Rust, baca saja),
+     *  dan tap diulang maks 2x. Tiap langkah gagal sesudah
+     *  percobaan wajar -> ABORT lewat dump_inventory (failTts),
+     *  jangan tap buta lanjut. */
+
+    /** Probe v0.1.87: panel Run settings kebuka + id model aktif
+     *  ('closed' / 'open|<id>'). */
+    private fun ttsAutoOpenPanelJs(): String {
+        return rustOr({ "" }) { RustBridge.nativeExecutorTtsAutoOpenPanel() }
+    }
+
+    /** Probe v0.1.87: Model selection kebuka + tab Starred ('1'/'0'). */
+    private fun ttsAutoOpenPickerJs(): String {
+        return rustOr({ "" }) { RustBridge.nativeExecutorTtsAutoOpenPicker() }
+    }
+
+    /** Langkah B (v0.1.87): ketuk beneran tombol Run settings
+     *  (1010,355), lalu verifikasi panel kebuka + baca model aktif.
+     *  `tapsDone` = ketuk yang sudah dilakukan sebelum panggilan
+     *  ini (0 = pertama). Tap pertama saat drawer kebuka hanya
+     *  menutup drawer — probe 'closed' lalu ketuk ulang (maks 2x). */
+    private fun runTtsAutoOpenPanel(tapsDone: Int) {
+        if (pendingTtsScript == null) return
+        if (checkTtsWatchdog()) return
+        ttsTapAt(1010f, 355f)
+        val attempts = tapsDone + 1
+        ttsHandler.postDelayed({
+            if (pendingTtsScript == null) return@postDelayed
+            if (checkTtsWatchdog()) return@postDelayed
+            webView.evaluateJavascript(ttsAutoOpenPanelJs()) { raw ->
+                val clean = cleanJs(raw)
+                val t = rustOr({ "" }) { RustBridge.nativeOrchTtsAutoOpenPanel(clean, attempts.toLong()) }
+                applyTtsTransition(t)
+            }
+        }, 1200)
+    }
+
+    /** Langkah C (v0.1.87): ketuk beneran kartu model di panel
+     *  Run settings (690,595), lalu verifikasi Model selection
+     *  kebuka + tab Starred. */
+    private fun runTtsAutoOpenPicker() {
+        if (pendingTtsScript == null) return
+        if (checkTtsWatchdog()) return
+        ttsTapAt(690f, 595f)
+        ttsHandler.postDelayed({
+            if (pendingTtsScript == null) return@postDelayed
+            if (checkTtsWatchdog()) return@postDelayed
+            webView.evaluateJavascript(ttsAutoOpenPickerJs()) { raw ->
+                val clean = cleanJs(raw)
+                val t = rustOr({ "" }) { RustBridge.nativeOrchTtsAutoOpenPicker(clean) }
+                applyTtsTransition(t)
+            }
+        }, 1200)
+    }
+
+    /** Langkah D (v0.1.87): ketuk beneran entri "Gemini 3.8 Flash
+     *  Lite TTS" di tab Starred (400,1010). Sesudah ketuk, picker +
+     *  panel ketutup sendiri — verifikasi = buka lagi panel Run
+     *  settings lalu baca kartu modelnya (harus Flash Lite TTS). */
+    private fun runTtsAutoOpenPick() {
+        if (pendingTtsScript == null) return
+        if (checkTtsWatchdog()) return
+        ttsTapAt(400f, 1010f)
+        ttsHandler.postDelayed({
+            if (pendingTtsScript == null) return@postDelayed
+            if (checkTtsWatchdog()) return@postDelayed
+            ttsTapAt(1010f, 355f)
+            ttsHandler.postDelayed({
+                if (pendingTtsScript == null) return@postDelayed
+                if (checkTtsWatchdog()) return@postDelayed
+                webView.evaluateJavascript(ttsAutoOpenPanelJs()) { raw ->
+                    val clean = cleanJs(raw)
+                    val t = rustOr({ "" }) { RustBridge.nativeOrchTtsAutoOpenPick(clean) }
+                    applyTtsTransition(t)
+                }
+            }, 1200)
+        }, 1200)
+    }
+
+    /** Langkah E (v0.1.87): tutup panel Run settings (X ~1000,355),
+     *  lalu lanjut ke kartu "Create new dialog" (langkah lama yang
+     *  sudah terbukti: tap beneran di rect live + verifikasi
+     *  editor lewat diagnose ulang). */
+    private fun runTtsAutoOpenClose() {
+        if (pendingTtsScript == null) return
+        if (checkTtsWatchdog()) return
+        ttsTapAt(1000f, 355f)
+        ttsHandler.postDelayed({ runTtsCreateDialog() }, 800)
     }
 
     /** Langkah 4 (v0.1.81): KETUK BENERAN kartu "Create new dialog",

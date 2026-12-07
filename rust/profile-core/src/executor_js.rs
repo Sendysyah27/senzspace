@@ -188,6 +188,23 @@ pub fn tts_pick_model_entry_js(want: &str) -> String {
     sub(t, "__SENZ_WANT__", &json_quote(want))
 }
 
+/// Probe auto-open v0.1.87 (BACA SAJA, tanpa klik): panel Run settings
+/// kebuka + id model aktif di kartunya. Balik `'closed'` (teks
+/// "Run settings" tidak ada di halaman) atau `'open|<id>'` (id model
+/// dari kartu panel, mis. `gemini-3.8-flash-lite-tts`; kosong bila
+/// tidak ketemu). Dipakai verifikasi langkah B (tap tombol Run
+/// settings) dan langkah D (tap entri model lalu buka lagi panel).
+pub fn tts_auto_open_panel_js() -> String {
+    r##"(function(){var t=document.body?document.body.innerText:'';if(t.indexOf('Run settings')<0&&t.indexOf('Pengaturan run')<0)return 'closed';var m=t.match(/gemini-[0-9][a-z0-9.\-]*/i);return 'open|'+(m?m[0]:'');})()"##.to_string()
+}
+
+/// Probe auto-open v0.1.87 (BACA SAJA, tanpa klik): Model selection
+/// kebuka + tab Starred terlihat. Balik `'1'`/`'0'`. Dipakai
+/// verifikasi langkah C (tap kartu model di panel Run settings).
+pub fn tts_auto_open_picker_js() -> String {
+    r##"(function(){var t=document.body?document.body.innerText:'';var sel=t.indexOf('Model selection')>=0;var star=t.indexOf('Starred')>=0||t.indexOf('Berbintang')>=0;return (sel&&star)?'1':'0';})()"##.to_string()
+}
+
 /// `runTtsCreateDialog` (v0.1.81): pusat rect kartu "Create new dialog"
 /// / "Buat dialog baru" yang terlihat (`"x|y|label"`, elemen terdalam
 /// menang; fallback mengandung, yang terakhir di DOM).
