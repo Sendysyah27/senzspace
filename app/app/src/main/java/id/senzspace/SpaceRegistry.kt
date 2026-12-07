@@ -45,18 +45,16 @@ object SpaceRegistry {
     }
 
     fun activityForSlot(slot: Int): Class<*> {
-        return when (slot) {
-            1 -> Space1Activity::class.java
-            2 -> Space2Activity::class.java
-            3 -> Space3Activity::class.java
-            4 -> Space4Activity::class.java
-            5 -> Space5Activity::class.java
-            6 -> Space6Activity::class.java
-            7 -> AiStudioActivity::class.java
-            8 -> Space8Activity::class.java
-            9 -> Space9Activity::class.java
-            else -> Space10Activity::class.java
+        // Fase 8: nama kelas diputuskan Rust (slot_registry), fallback
+        // pemetaan hitung yang sama (pola suffixForSlot fase 1).
+        val simple = try {
+            RustBridge.nativeRegistryActivitySimpleName(slot)
+        } catch (t: Throwable) { null } ?: when (slot) {
+            7 -> "AiStudioActivity"
+            in 1..9 -> "Space${slot}Activity"
+            else -> "Space10Activity"
         }
+        return Class.forName("id.senzspace.$simple")
     }
 
     // v0.1.58: preset YT Studio slot 9-10.
@@ -242,9 +240,9 @@ object SpaceRegistry {
     private fun cleanupSlotFiles(ctx: Context, slot: Int) {
         try {
             val suffix = suffixForSlot(slot)
-            File(ctx.applicationInfo.dataDir, "app_webview_$suffix")
-                .deleteRecursively()
-            File(ctx.filesDir, "space_$suffix.txt").delete()
+            // Fase 8: hapus file WebView + marker di Rust
+            // (slot_registry::cleanup_slot_files, best-effort).
+            RustBridge.nativeRegistryCleanupSlotFiles(ctx.applicationInfo.dataDir, ctx.filesDir.absolutePath, suffix)
             // v0.1.85 (audit CODE-12): hapus JUGA marker limit Space
             // ini — Space baru di slot yang sama tidak boleh mewarisi
             // limit akun yang sudah dihapus (/spaces melapor limit

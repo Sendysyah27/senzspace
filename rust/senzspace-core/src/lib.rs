@@ -5508,3 +5508,387 @@ mod tests {
         assert_eq!(entries[7].name, "YT Studio");
     }
 }
+
+// =====================================================================
+// FASE 8 — JNI untuk logika murni BrowserActivity / ApiServer /
+// FileManagerActivity / SpaceRegistry / LockActivity yang dipindah
+// ke Rust (browser_logic, fm_logic, api_dispatch, slot_registry,
+// lock). Pola sama seperti fase sebelumnya: Kotlin pegang objek
+// Android, Rust hanya terima string/angka dan kembalikan string
+// packed atau angka. `null` = argumen null / gagal baca string.
+// =====================================================================
+
+use profile_core::{browser_logic, fm_logic};
+
+/// JNI: `RustBridge.nativeBrowserCleanJs(js)` — cermin `cleanJs`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserCleanJs(
+    mut env: JNIEnv,
+    _class: JClass,
+    js: JString,
+) -> jstring {
+    let Some(js) = get_string(&mut env, &js) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &browser_logic::clean_js(Some(&js)))
+}
+
+/// JNI: `RustBridge.nativeBrowserSnapshotGenerating(text)` — baca
+/// flag `generating` dari isi file snapshot `/page`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserSnapshotGenerating(
+    mut env: JNIEnv,
+    _class: JClass,
+    text: JString,
+) -> jboolean {
+    let Some(text) = get_string(&mut env, &text) else {
+        return 0;
+    };
+    browser_logic::snapshot_generating(Some(&text)) as jboolean
+}
+
+/// JNI: `RustBridge.nativeBrowserApplyOrchFlags(flags)` — balik
+/// packed `"k=v;k2=v2"` ("" bila tidak ada flag dikenali).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserApplyOrchFlags(
+    mut env: JNIEnv,
+    _class: JClass,
+    flags: JString,
+) -> jstring {
+    let Some(flags) = get_string(&mut env, &flags) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &browser_logic::apply_orch_flags(&flags))
+}
+
+/// JNI: `RustBridge.nativeBrowserTtsRecordStatusJson(status, detail,
+/// updatedMs, file, bytes)` — JSON status rekam TTS (urutan kunci
+/// persis Kotlin).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserTtsRecordStatusJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    status: JString,
+    detail: JString,
+    updated_ms: jlong,
+    file: JString,
+    bytes: jlong,
+) -> jstring {
+    let (Some(status), Some(detail), Some(file)) = (
+        get_string(&mut env, &status),
+        get_string(&mut env, &detail),
+        get_string(&mut env, &file),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &browser_logic::tts_record_status_json(&status, &detail, &file, bytes, updated_ms),
+    )
+}
+
+/// JNI: `RustBridge.nativeBrowserStudioDashboardEmptyDataJson()`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserStudioDashboardEmptyDataJson(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    new_jstring(&mut env, &browser_logic::studio_dashboard_empty_data_json())
+}
+
+/// JNI: `RustBridge.nativeBrowserStudioDashboardEmptyDetail(reason)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserStudioDashboardEmptyDetail(
+    mut env: JNIEnv,
+    _class: JClass,
+    reason: JString,
+) -> jstring {
+    let Some(reason) = get_string(&mut env, &reason) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &browser_logic::studio_dashboard_empty_detail(&reason))
+}
+
+/// JNI: `RustBridge.nativeBrowserStudioPublishLabels(scheduled)` —
+/// balik string array JSON `["schedule","jadwalkan"]` atau
+/// `["publish","publikasikan"]`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserStudioPublishLabels(
+    mut env: JNIEnv,
+    _class: JClass,
+    scheduled: jboolean,
+) -> jstring {
+    new_jstring(&mut env, &browser_logic::studio_publish_labels(scheduled != 0))
+}
+
+/// JNI: `RustBridge.nativeBrowserStudioPublishRunningText(scheduled)` —
+/// "menjadwalkan video" / "menerbitkan video".
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserStudioPublishRunningText(
+    mut env: JNIEnv,
+    _class: JClass,
+    scheduled: jboolean,
+) -> jstring {
+    new_jstring(&mut env, browser_logic::studio_publish_running_text(scheduled != 0))
+}
+
+/// JNI: `RustBridge.nativeBrowserParseSwitchPool(plan, slotsCsv)` —
+/// balik packed `"null"` / `"empty"` / `"ok|1,2,3"`, atau
+/// `"err|<pesan>"` bila plan cacat (pemanggil Kotlin lempar
+/// IllegalArgumentException). `slotsCsv` = slot yang dikenal,
+/// dipisah `,`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserParseSwitchPool(
+    mut env: JNIEnv,
+    _class: JClass,
+    plan: JString,
+    slots_csv: JString,
+) -> jstring {
+    let (Some(plan), Some(slots_csv)) = (
+        get_string(&mut env, &plan),
+        get_string(&mut env, &slots_csv),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match browser_logic::parse_switch_pool(&plan, &slots_csv) {
+        Ok(packed) => new_jstring(&mut env, &packed),
+        Err(e) => new_jstring(&mut env, &format!("err|{}", e)),
+    }
+}
+
+/// JNI: `RustBridge.nativeBrowserTtsRecordSaveDecision(verdict,
+/// gateDetail, destName, destLen)` — balik packed
+/// `"status|detail|file|bytes"` (`"done|rekaman tersimpan: …"` atau
+/// `"failed|<detail>|…"`).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeBrowserTtsRecordSaveDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    verdict: JString,
+    gate_detail: JString,
+    dest_name: JString,
+    dest_len: jlong,
+) -> jstring {
+    let (Some(verdict), Some(gate_detail), Some(dest_name)) = (
+        get_string(&mut env, &verdict),
+        get_string(&mut env, &gate_detail),
+        get_string(&mut env, &dest_name),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &browser_logic::tts_record_save_decision(&verdict, &gate_detail, &dest_name, dest_len),
+    )
+}
+
+/// JNI: `RustBridge.nativeFmZipCreate(filesJson, destPath)` — balik
+/// `"ok|<nama file>"` atau `"err|<pesan>"`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFmZipCreate(
+    mut env: JNIEnv,
+    _class: JClass,
+    files_json: JString,
+    dest_path: JString,
+) -> jstring {
+    let (Some(files_json), Some(dest_path)) = (
+        get_string(&mut env, &files_json),
+        get_string(&mut env, &dest_path),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match fm_logic::zip_create(&files_json, &dest_path) {
+        Ok(name) => new_jstring(&mut env, &format!("ok|{}", name)),
+        Err(e) => new_jstring(&mut env, &format!("err|{}", e)),
+    }
+}
+
+/// JNI: `RustBridge.nativeFmUnzip(zipPath, destDir, destExisted)` —
+/// balik `"ok|<jumlah entri>"` atau `"err|<pesan>"`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFmUnzip(
+    mut env: JNIEnv,
+    _class: JClass,
+    zip_path: JString,
+    dest_dir: JString,
+    dest_existed: jboolean,
+) -> jstring {
+    let (Some(zip_path), Some(dest_dir)) = (
+        get_string(&mut env, &zip_path),
+        get_string(&mut env, &dest_dir),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match fm_logic::unzip(&zip_path, &dest_dir, dest_existed != 0) {
+        Ok(n) => new_jstring(&mut env, &format!("ok|{}", n)),
+        Err(e) => new_jstring(&mut env, &format!("err|{}", e)),
+    }
+}
+
+/// JNI: `RustBridge.nativeFmPaste(itemsJson, destDir, cut)` — jumlah
+/// item yang berhasil ditempel.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeFmPaste(
+    mut env: JNIEnv,
+    _class: JClass,
+    items_json: JString,
+    dest_dir: JString,
+    cut: jboolean,
+) -> jlong {
+    let (Some(items_json), Some(dest_dir)) = (
+        get_string(&mut env, &items_json),
+        get_string(&mut env, &dest_dir),
+    ) else {
+        return 0;
+    };
+    fm_logic::paste(&items_json, &dest_dir, cut != 0)
+}
+
+/// JNI: `RustBridge.nativeApiShedFallbackJson(state, slot)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiShedFallbackJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString,
+    slot: jint,
+) -> jstring {
+    let Some(state) = get_string(&mut env, &state) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(&mut env, &api_dispatch::shed_fallback_json(&state, slot as i64))
+}
+
+/// JNI: `RustBridge.nativeApiQueuedFallbackJson(name, slot, visible,
+/// overlay, keyRecording, visibleNote, extraInner)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedFallbackJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    slot: jint,
+    visible: jboolean,
+    overlay: jboolean,
+    key_recording: jboolean,
+    visible_note: JString,
+    extra_inner: JString,
+) -> jstring {
+    let (Some(name), Some(visible_note), Some(extra_inner)) = (
+        get_string(&mut env, &name),
+        get_string(&mut env, &visible_note),
+        get_string(&mut env, &extra_inner),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_dispatch::queued_fallback_json(
+            &name,
+            slot as i64,
+            visible != 0,
+            overlay != 0,
+            key_recording != 0,
+            &visible_note,
+            &extra_inner,
+        ),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiLaunchFallbackJson(name, slot, visible,
+/// overlay, key, url, hiddenNote)`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiLaunchFallbackJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    slot: jint,
+    visible: jboolean,
+    overlay: jboolean,
+    key: JString,
+    url: JString,
+    hidden_note: JString,
+) -> jstring {
+    let (Some(name), Some(key), Some(url), Some(hidden_note)) = (
+        get_string(&mut env, &name),
+        get_string(&mut env, &key),
+        get_string(&mut env, &url),
+        get_string(&mut env, &hidden_note),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &api_dispatch::launch_fallback_json(
+            &name,
+            slot as i64,
+            visible != 0,
+            overlay != 0,
+            &key,
+            &url,
+            &hidden_note,
+        ),
+    )
+}
+
+/// JNI: `RustBridge.nativeApiPageAgeFields(updatedMs, nowMs)` — balik
+/// packed `"ageSec|stale"`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiPageAgeFields(
+    mut env: JNIEnv,
+    _class: JClass,
+    updated_ms: jlong,
+    now_ms: jlong,
+) -> jstring {
+    new_jstring(&mut env, &api_dispatch::page_age_fields(updated_ms, now_ms))
+}
+
+/// JNI: `RustBridge.nativeRegistryActivitySimpleName(slot)` — nama
+/// kelas Activity sederhana untuk slot.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeRegistryActivitySimpleName(
+    mut env: JNIEnv,
+    _class: JClass,
+    slot: jint,
+) -> jstring {
+    new_jstring(&mut env, slot_registry::activity_simple_name(slot as i64))
+}
+
+/// JNI: `RustBridge.nativeRegistryCleanupSlotFiles(dataDir, filesDir,
+/// suffix)` — jumlah path yang berhasil dihapus (0..=2).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeRegistryCleanupSlotFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    data_dir: JString,
+    files_dir: JString,
+    suffix: JString,
+) -> jlong {
+    let (Some(data_dir), Some(files_dir), Some(suffix)) = (
+        get_string(&mut env, &data_dir),
+        get_string(&mut env, &files_dir),
+        get_string(&mut env, &suffix),
+    ) else {
+        return 0;
+    };
+    slot_registry::cleanup_slot_files(Path::new(&data_dir), Path::new(&files_dir), &suffix)
+}
+
+/// JNI: `RustBridge.nativeLockPinInputsDecision(mode, step, verifyOk,
+/// failures, lockedOut)` — balik packed `"ok|failures|locked"`.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeLockPinInputsDecision(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+    step: jint,
+    verify_ok: jboolean,
+    failures: jint,
+    locked_out: jboolean,
+) -> jstring {
+    let Some(mode) = get_string(&mut env, &mode) else {
+        return std::ptr::null_mut();
+    };
+    new_jstring(
+        &mut env,
+        &lock::pin_inputs_decision(&mode, step as i64, verify_ok != 0, failures as i64, locked_out != 0),
+    )
+}

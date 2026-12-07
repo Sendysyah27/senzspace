@@ -207,6 +207,43 @@ pub fn find_by_suffix(json: &str, suffix: &str) -> Option<SlotEntry> {
         .find(|e| suffix_for_slot(e.slot) == suffix)
 }
 
+
+/// Nama kelas Activity sederhana untuk slot — cermin
+/// `SpaceRegistry.activityForSlot` Kotlin (tanpa `else` yang jatuh
+/// ke Space10Activity untuk nilai di luar 1..=9, persis Kotlin).
+pub fn activity_simple_name(slot: i64) -> &'static str {
+    match slot {
+        1 => "Space1Activity",
+        2 => "Space2Activity",
+        3 => "Space3Activity",
+        4 => "Space4Activity",
+        5 => "Space5Activity",
+        6 => "Space6Activity",
+        7 => "AiStudioActivity",
+        8 => "Space8Activity",
+        9 => "Space9Activity",
+        _ => "Space10Activity",
+    }
+}
+
+/// Bersihkan file milik slot — cermin `cleanupSlotFiles` Kotlin
+/// (best-effort): direktori data WebView `app_webview_<suffix>` +
+/// file `space_<suffix>.txt`. Marker limit dihapus pemanggil lewat
+/// `SpaceStatus.clearLimit` (tetap Kotlin, seperti aslinya).
+/// Kembalikan jumlah yang berhasil dihapus (0..=2).
+pub fn cleanup_slot_files(data_dir: &std::path::Path, files_dir: &std::path::Path, suffix: &str) -> i64 {
+    let mut n: i64 = 0;
+    let webview = data_dir.join(format!("app_webview_{}", suffix));
+    if webview.exists() && std::fs::remove_dir_all(&webview).is_ok() {
+        n += 1;
+    }
+    let marker = files_dir.join(format!("space_{}.txt", suffix));
+    if marker.exists() && std::fs::remove_file(&marker).is_ok() {
+        n += 1;
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +432,35 @@ mod tests {
     #[test]
     fn parse_field_hilang_gagal() {
         assert!(parse_entries(r##"[{"slot":1,"name":"A"}]"##).is_err());
+    }
+
+    #[test]
+    fn activity_simple_name_tabel() {
+        assert_eq!(activity_simple_name(1), "Space1Activity");
+        assert_eq!(activity_simple_name(6), "Space6Activity");
+        assert_eq!(activity_simple_name(7), "AiStudioActivity");
+        assert_eq!(activity_simple_name(9), "Space9Activity");
+        assert_eq!(activity_simple_name(10), "Space10Activity");
+        assert_eq!(activity_simple_name(0), "Space10Activity");
+        assert_eq!(activity_simple_name(11), "Space10Activity");
+    }
+
+    #[test]
+    fn cleanup_slot_files_hapus_dua() {
+        let base = std::env::temp_dir().join(format!(
+            "senzspace-cleanup-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let files = base.join("files");
+        std::fs::create_dir_all(data.join("app_webview_space1")).unwrap();
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("space_space1.txt"), b"x").unwrap();
+        assert_eq!(cleanup_slot_files(&data, &files, "space1"), 2);
+        assert!(!data.join("app_webview_space1").exists());
+        assert!(!files.join("space_space1.txt").exists());
+        assert_eq!(cleanup_slot_files(&data, &files, "space1"), 0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

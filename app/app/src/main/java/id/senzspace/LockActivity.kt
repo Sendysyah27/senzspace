@@ -273,22 +273,54 @@ class LockActivity : AppCompatActivity() {
      *  verify = baca saja; salah -> recordFailure (sekali) +
      *  isLockedOut; change step 0 benar -> resetFailures. */
     private fun computePinInputs(): Triple<Boolean, Int, Boolean> {
-        return when (mode) {
+        // Fase 8: efek samping (verify/record/reset/lockout) TETAP di
+        // sini dalam urutan persis aslinya — Rust hanya memutuskan
+        // hasil akhir dari hasil efek itu (lock::pin_inputs_decision).
+        // Fallback logika lama dipertahankan: jalur PIN tidak boleh
+        // menolak PIN benar bila native gagal (alasan yang sama
+        // dengan keeper legacyHash/legacyRecordFailure di LockStore).
+        var verifyOk = false
+        var failures = 0
+        var lockedOut = false
+        when (mode) {
             MODE_VERIFY -> {
-                if (LockStore.verifyPin(this, entered)) {
-                    Triple(true, 0, false)
-                } else {
-                    val n = LockStore.recordFailure(this)
-                    Triple(false, n, LockStore.isLockedOut(this))
+                verifyOk = LockStore.verifyPin(this, entered)
+                if (!verifyOk) {
+                    failures = LockStore.recordFailure(this)
+                    lockedOut = LockStore.isLockedOut(this)
                 }
             }
             MODE_CHANGE -> {
                 if (step == 0) {
-                    if (LockStore.verifyPin(this, entered)) {
+                    verifyOk = LockStore.verifyPin(this, entered)
+                    if (verifyOk) {
                         LockStore.resetFailures(this)
-                        Triple(true, 0, false)
                     } else {
                         LockStore.recordFailure(this)
+                    }
+                }
+            }
+        }
+        val packed = try {
+            RustBridge.nativeLockPinInputsDecision(mode, step, verifyOk, failures, lockedOut)
+        } catch (_: Throwable) { null }
+        if (packed != null) {
+            val p = packed.split("|")
+            return Triple(p.getOrNull(0) == "1", p.getOrNull(1)?.toIntOrNull() ?: 0, p.getOrNull(2) == "1")
+        }
+        return when (mode) {
+            MODE_VERIFY -> {
+                if (verifyOk) {
+                    Triple(true, 0, false)
+                } else {
+                    Triple(false, failures, lockedOut)
+                }
+            }
+            MODE_CHANGE -> {
+                if (step == 0) {
+                    if (verifyOk) {
+                        Triple(true, 0, false)
+                    } else {
                         Triple(false, 0, false)
                     }
                 } else {

@@ -1179,30 +1179,23 @@ class FileManagerActivity : AppCompatActivity() {
         val dir = currentDir() ?: return
         val items = clipboard
         if (items.isEmpty()) return
-        var ok = 0
-        for (f in items) {
-            if (!f.exists()) continue
-            val dest = FileStore.uniqueFile(dir, f.name)
-            val done = try {
-                if (clipboardCut) {
-                    f.renameTo(dest)
-                } else if (f.isDirectory) {
-                    f.copyRecursively(dest)
-                } else {
-                    f.copyTo(dest, overwrite = false)
-                    true
-                }
-            } catch (e: Exception) {
-                false
-            }
-            if (done) ok++
+        // Fase 8: tempel dikerjakan Rust (fm_logic::paste). Gagal
+        // native = gagal jujur (clipboard TIDAK dikosongkan supaya
+        // item tidak hilang).
+        try {
+            val ok = RustBridge.nativeFmPaste(
+                org.json.JSONArray(items.map { it.absolutePath }).toString(),
+                dir.absolutePath, clipboardCut
+            ).toInt()
+            if (clipboardCut) clipboard = emptyList()
+            Toast.makeText(
+                this,
+                "$ok item ditempel di ${dir.name}",
+                Toast.LENGTH_SHORT
+            ).show()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Gagal menempel: ${e.message}", Toast.LENGTH_LONG).show()
         }
-        if (clipboardCut) clipboard = emptyList()
-        Toast.makeText(
-            this,
-            "$ok item ditempel di ${dir.name}",
-            Toast.LENGTH_SHORT
-        ).show()
         updatePasteBtn()
         render()
     }
@@ -1222,11 +1215,13 @@ class FileManagerActivity : AppCompatActivity() {
         Thread {
             try {
                 val dest = FileStore.uniqueFile(dir, "$base.zip")
-                java.util.zip.ZipOutputStream(
-                    java.io.BufferedOutputStream(java.io.FileOutputStream(dest))
-                ).use { zos ->
-                    for (f in files) addToZip(zos, f, f.name)
-                }
+                // Fase 8: ZIP dibuat Rust (fm_logic::zip_create).
+                // Gagal native / "err|..." = gagal jujur, jangan
+                // diam-diam lewati.
+                val filesJson = org.json.JSONArray(files.map { it.absolutePath }).toString()
+                val result = RustBridge.nativeFmZipCreate(filesJson, dest.absolutePath)
+                    ?: throw IllegalStateException("native ZIP tidak menjawab")
+                if (result.startsWith("err|")) throw IllegalStateException(result.removePrefix("err|"))
                 runOnUiThread {
                     Toast.makeText(this, "ZIP dibuat: ${dest.name}", Toast.LENGTH_LONG).show()
                     render()
@@ -1239,18 +1234,6 @@ class FileManagerActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun addToZip(
-        zos: java.util.zip.ZipOutputStream, file: File, entryName: String
-    ) {
-        if (file.isDirectory) {
-            file.listFiles()?.forEach { addToZip(zos, it, "$entryName/${it.name}") }
-        } else {
-            zos.putNextEntry(java.util.zip.ZipEntry(entryName))
-            file.inputStream().use { it.copyTo(zos) }
-            zos.closeEntry()
-        }
-    }
-
     private fun unzipFile(file: File) {
         // v0.1.85 (audit CODE-09): batas ekstrak — total 100 MB,
         // per file 50 MB, maks 1000 entri; lebih dari itu = tolak
@@ -1258,70 +1241,16 @@ class FileManagerActivity : AppCompatActivity() {
         // diam-diam (nama unik). Gagal di tengah jalan = folder
         // parsial dihapus bila folder itu baru dibuat run ini
         // (folder yang sudah ada sebelumnya tidak ikut dihapus).
-        val totalMax = 100L * 1024 * 1024
-        val perFileMax = 50L * 1024 * 1024
-        val maxEntries = 1000
+        // Fase 8: ekstrak dikerjakan Rust (fm_logic::unzip) dengan
+        // batas + anti Zip-Slip yang sama; gagal = gagal jujur.
         val dir = currentDir() ?: return
         Thread {
             val destDir = File(dir, file.nameWithoutExtension)
             val destExisted = destDir.exists()
             try {
-                destDir.mkdirs()
-                val destCanonical = destDir.canonicalPath
-                var totalBytes = 0L
-                var entries = 0
-                java.util.zip.ZipInputStream(
-                    java.io.BufferedInputStream(file.inputStream())
-                ).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        entries++
-                        if (entries > maxEntries) {
-                            throw IllegalStateException("terlalu banyak entri zip (maks $maxEntries)")
-                        }
-                        var out = File(destDir, entry.name)
-                        // Anti Zip-Slip (v0.1.75, audit #12): bandingkan
-                        // dengan dest + separator — sibling yang berbagi
-                        // prefix nama (mis. archive2 vs archive) DITOLAK.
-                        // File yang canonical-nya SAMA dengan folder
-                        // tujuan juga ditolak; entri direktori itu
-                        // sendiri (mkdirs) dibolehkan.
-                        val outCanon = out.canonicalPath
-                        val inside = outCanon.startsWith(
-                            destCanonical + java.io.File.separator
-                        )
-                        if (!inside && !(entry.isDirectory && outCanon == destCanonical)) {
-                            zis.closeEntry()
-                            entry = zis.nextEntry
-                            continue
-                        }
-                        if (entry.isDirectory) {
-                            out.mkdirs()
-                        } else {
-                            out.parentFile?.mkdirs()
-                            // Nama bentrok -> nama unik, jangan timpa.
-                            if (out.exists()) {
-                                out = FileStore.uniqueFile(out.parentFile ?: destDir, out.name)
-                            }
-                            var fileBytes = 0L
-                            val buf = ByteArray(8192)
-                            out.outputStream().use { o ->
-                                while (true) {
-                                    val n = zis.read(buf)
-                                    if (n <= 0) break
-                                    fileBytes += n
-                                    totalBytes += n
-                                    if (fileBytes > perFileMax || totalBytes > totalMax) {
-                                        throw IllegalStateException("ukuran ekstrak melebihi batas (maks 100 MB total, 50 MB per file)")
-                                    }
-                                    o.write(buf, 0, n)
-                                }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
+                val result = RustBridge.nativeFmUnzip(file.absolutePath, destDir.absolutePath, destExisted)
+                    ?: throw IllegalStateException("native unzip tidak menjawab")
+                if (result.startsWith("err|")) throw IllegalStateException(result.removePrefix("err|"))
                 runOnUiThread {
                     Toast.makeText(this, "Diekstrak ke ${destDir.name}", Toast.LENGTH_LONG).show()
                     render()

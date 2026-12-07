@@ -966,7 +966,17 @@ class ApiServer(private val ctx: Context) {
         extra: JSONObject.() -> Unit
     ) {
         if (packed != null && sendPackedJson(client, packed)) return
+        // Fase 8: JSON fallback dibangun Rust (api_dispatch),
+        // JSONObject lama bila native gagal / JSON tidak terurai.
+        val extraInner = JSONObject().apply { extra() }.toString()
+            .removeSurrounding("{", "}")
+        val rustJson = try {
+            RustBridge.nativeApiQueuedFallbackJson(entry.name, entry.slot, visible, overlay, keyIsRecording, visibleNote ?: "", extraInner)
+        } catch (_: Throwable) { null }
         if (visible || overlay) {
+            if (rustJson != null) {
+                try { sendJson(client, 202, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
+            }
             sendJson(client, 202, JSONObject().apply {
                 if (keyIsRecording) put("recording", true) else put("queued", entry.name)
                 put("slot", entry.slot)
@@ -978,6 +988,9 @@ class ApiServer(private val ctx: Context) {
             })
         } else {
             postOpenNotification(entry)
+            if (rustJson != null) {
+                try { sendJson(client, 202, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
+            }
             sendJson(client, 202, JSONObject().apply {
                 if (keyIsRecording) put("recording", true) else put("queued", entry.name)
                 put("slot", entry.slot)
@@ -998,7 +1011,15 @@ class ApiServer(private val ctx: Context) {
         hiddenNote: String
     ) {
         if (packed != null && sendPackedJson(client, packed)) return
+        // Fase 8: JSON fallback dibangun Rust (api_dispatch),
+        // JSONObject lama bila native gagal / JSON tidak terurai.
+        val rustJson = try {
+            RustBridge.nativeApiLaunchFallbackJson(entry.name, entry.slot, visible, overlay, key, url ?: "", hiddenNote)
+        } catch (_: Throwable) { null }
         if (visible || overlay) {
+            if (rustJson != null) {
+                try { sendJson(client, 200, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
+            }
             sendJson(client, 200, JSONObject().apply {
                 put(key, entry.name)
                 put("slot", entry.slot)
@@ -1008,6 +1029,9 @@ class ApiServer(private val ctx: Context) {
             })
         } else {
             postOpenNotification(entry)
+            if (rustJson != null) {
+                try { sendJson(client, 202, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
+            }
             sendJson(client, 202, JSONObject().apply {
                 put(key, entry.name)
                 put("slot", entry.slot)
@@ -1020,8 +1044,14 @@ class ApiServer(private val ctx: Context) {
     }
 
     /** Fase 7: JSON fallback respons shed (dipakai bila respons packed
-     *  Rust null / gagal kirim). Bentuk 4 varian persis aslinya. */
+     *  Rust null / gagal kirim). Bentuk 4 varian persis aslinya.
+     *  Fase 8: JSON dibangun Rust (api_dispatch), JSONObject lama
+     *  bila native gagal / JSON tidak terurai. */
     private fun shedFallbackJson(state: String, slot: Int): JSONObject {
+        val rust = try { RustBridge.nativeApiShedFallbackJson(state, slot) } catch (_: Throwable) { null }
+        if (rust != null) {
+            try { return JSONObject(rust) } catch (_: Exception) { /* jatuh ke legacy */ }
+        }
         val sent: Boolean
         val landed: Any
         val reason: String
@@ -1290,9 +1320,18 @@ class ApiServer(private val ctx: Context) {
                 // limit + limitReset.
                 val slot = query["slot"]?.toIntOrNull() ?: -1
                 serveStatusFile(client, slot, "api-page-{suffix}.json", { rustOrNull { RustBridge.nativeApiPageEnrich(it, System.currentTimeMillis()) } }) { obj ->
-                    val ageSec = ((System.currentTimeMillis() - obj.optLong("updated", 0L)) / 1000L).coerceAtLeast(0L)
-                    obj.put("ageSec", ageSec)
-                    obj.put("stale", ageSec > 120)
+                    // Fase 8: umur + basi dihitung Rust (api_dispatch),
+                    // hitung lama bila native gagal / packed rusak.
+                    val fields = try { RustBridge.nativeApiPageAgeFields(obj.optLong("updated", 0L), System.currentTimeMillis()) } catch (_: Throwable) { null }
+                    if (fields != null) {
+                        val p = fields.split("|")
+                        obj.put("ageSec", p.getOrNull(0)?.toLongOrNull() ?: 0L)
+                        obj.put("stale", p.getOrNull(1) == "1")
+                    } else {
+                        val ageSec = ((System.currentTimeMillis() - obj.optLong("updated", 0L)) / 1000L).coerceAtLeast(0L)
+                        obj.put("ageSec", ageSec)
+                        obj.put("stale", ageSec > 120)
+                    }
                 }
             }
             "navigate" -> {

@@ -122,11 +122,14 @@ abstract class BrowserActivity : AppCompatActivity() {
         return try { block() } catch (_: Throwable) { default() }
     }
 
-    /** Fase 7: bersihkan hasil evaluateJavascript (tanda kutip JSON
+    /** Fase 8: bersihkan hasil evaluateJavascript (tanda kutip JSON
      *  di sekeliling string) — pola yang berulang di semua callback
-     *  JS. null / kosong -> "". */
-    private fun cleanJs(raw: String?): String =
-        raw?.trim()?.removeSurrounding("\"") ?: ""
+     *  JS. null / kosong -> "". Rust bila hidup (browser_logic),
+     *  ekspresi lama bila gagal. */
+    private fun cleanJs(raw: String?): String {
+        val legacy = raw?.trim()?.removeSurrounding("\"") ?: ""
+        return rustOr({ legacy }) { RustBridge.nativeBrowserCleanJs(raw ?: "") ?: legacy }
+    }
 
     private val lockLauncher = LockGate.register(this)
     private var popupView: WebView? = null
@@ -1927,11 +1930,19 @@ abstract class BrowserActivity : AppCompatActivity() {
     /** Terapkan flag efek-samping bidang dari transisi Rust.
      *  "load_home" + "direct_record" TIDAK di sini — ditangani
      *  applyTtsTransition pada titik yang tepat (sesudah tulis
-     *  status, sebelum langkah berikut). */
+     *  status, sebelum langkah berikut). Fase 8: pemetaan flag ->
+     *  penugasan diputuskan Rust (browser_logic::apply_orch_flags),
+     *  Kotlin hanya menerapkan penugasannya (state + efek
+     *  removeCallbacks tetap milik Kotlin). */
     private fun applyOrchFlags(flags: String) {
         if (flags.isEmpty()) return
-        for (f in flags.split(",")) {
-            when (f) {
+        val packed = rustOr({ "" }) { RustBridge.nativeBrowserApplyOrchFlags(flags) ?: "" }
+        if (packed.isEmpty()) return
+        for (a in packed.split(";")) {
+            val parts = a.split("=", limit = 2)
+            val k = parts.getOrNull(0).orEmpty()
+            val v = parts.getOrNull(1).orEmpty()
+            when (k) {
                 "editor_found" -> { ttsEditorFound = true; ttsCreateAttempts = 0 }
                 "cycles" -> ttsDiagnoseCycles++
                 "clear_prompt" -> { promptRunning = false; pendingPromptText = null; pendingPromptFiles = null }
@@ -1951,12 +1962,7 @@ abstract class BrowserActivity : AppCompatActivity() {
                     ttsHandler.removeCallbacks(ttsWatchdogRunnable)
                 }
                 "download_retried" -> ttsDownloadRetried = true
-                "load_home", "direct_record" -> { /* ditangani applyTtsTransition */ }
-                else -> {
-                    if (f.startsWith("style_attempt=")) {
-                        f.substringAfter("=").toIntOrNull()?.let { ttsStyleAttempt = it }
-                    }
-                }
+                "style_attempt" -> v.toIntOrNull()?.let { ttsStyleAttempt = it }
             }
         }
     }
@@ -3458,17 +3464,20 @@ abstract class BrowserActivity : AppCompatActivity() {
 
     private fun writeTtsRecordStatus(state: String, message: String, file: String = "", bytes: Long = 0) {
         try {
-            val json = org.json.JSONObject().apply {
-                // Skema SAMA dengan api-tts-*.json (status/detail/
-                // updated) supaya /tts-record-status dibaca pembaca
-                // yang sama; file + bytes tambahan bila ada.
-                put("status", state)
-                put("detail", message)
-                put("updated", System.currentTimeMillis())
-                if (file.isNotEmpty()) put("file", file)
-                if (bytes > 0) put("bytes", bytes)
-            }
-            ttsRecordStatusFile().writeText(json.toString())
+            // Fase 8: JSON dibangun Rust (browser_logic), ekspresi
+            // lama bila native gagal / null.
+            val json = rustOr<String?>({ null }) { RustBridge.nativeBrowserTtsRecordStatusJson(state, message, System.currentTimeMillis(), file, bytes) }
+                ?: org.json.JSONObject().apply {
+                    // Skema SAMA dengan api-tts-*.json (status/detail/
+                    // updated) supaya /tts-record-status dibaca pembaca
+                    // yang sama; file + bytes tambahan bila ada.
+                    put("status", state)
+                    put("detail", message)
+                    put("updated", System.currentTimeMillis())
+                    if (file.isNotEmpty()) put("file", file)
+                    if (bytes > 0) put("bytes", bytes)
+                }.toString()
+            ttsRecordStatusFile().writeText(json)
         } catch (e: Exception) {
             android.util.Log.w(TAG, "gagal tulis status tts-record: ${e.message}")
         }
@@ -4109,14 +4118,22 @@ abstract class BrowserActivity : AppCompatActivity() {
     private fun finishStudioDashboardEmpty(reason: String) {
         studioRunning = false
         pendingStudioAction = null
-        val data = org.json.JSONObject().apply {
-            put("channel", "")
-            put("subscribers", "")
-            put("views28d", "")
-            put("watchHours28d", "")
-            put("topVideos", org.json.JSONArray())
+        // Fase 8: data + detail dibangun Rust (browser_logic),
+        // ekspresi lama bila native gagal / null.
+        val data = rustOr<String?>({ null }) { RustBridge.nativeBrowserStudioDashboardEmptyDataJson() }
+            ?.let { try { org.json.JSONObject(it) } catch (_: Exception) { null } }
+            ?: org.json.JSONObject().apply {
+                put("channel", "")
+                put("subscribers", "")
+                put("views28d", "")
+                put("watchHours28d", "")
+                put("topVideos", org.json.JSONArray())
+            }
+        val detail = rustOr({ "dasbor dibaca KOSONG — $reason; halaman mungkin belum lengkap (channel: ?, subscriber: ?, 0 video teratas)" }) {
+            RustBridge.nativeBrowserStudioDashboardEmptyDetail(reason)
+                ?: "dasbor dibaca KOSONG — $reason; halaman mungkin belum lengkap (channel: ?, subscriber: ?, 0 video teratas)"
         }
-        writeStudioStatus("done", "dasbor dibaca KOSONG — $reason; halaman mungkin belum lengkap (channel: ?, subscriber: ?, 0 video teratas)", data)
+        writeStudioStatus("done", detail, data)
     }
 
     /** Buka halaman Content (SPA — klik nav, bukan loadUrl penuh).
@@ -4664,11 +4681,15 @@ abstract class BrowserActivity : AppCompatActivity() {
     private fun runStudioClickPublish() {
         if (pendingStudioAction == null) return
         val scheduled = (pendingStudioSchedule ?: "now") != "now"
-        val labels = org.json.JSONArray(
+        // Fase 8: label + teks status diputuskan Rust (browser_logic),
+        // ekspresi lama bila native gagal / null.
+        val legacyLabels = org.json.JSONArray(
             if (scheduled) listOf("schedule", "jadwalkan") else listOf("publish", "publikasikan")
         ).toString()
+        val legacyRunning = if (scheduled) "menjadwalkan video" else "menerbitkan video"
+        val labels = rustOr({ legacyLabels }) { RustBridge.nativeBrowserStudioPublishLabels(scheduled) ?: legacyLabels }
         val verifyJs = studioClickPublishVerifyJs()
-        writeStudioStatus("running", if (scheduled) "menjadwalkan video" else "menerbitkan video")
+        writeStudioStatus("running", rustOr({ legacyRunning }) { RustBridge.nativeBrowserStudioPublishRunningText(scheduled) ?: legacyRunning })
         studioClickThenVerify(labels, verifyJs, true, true, {
             writeStudioStatus("running", "video terkirim — memverifikasi di daftar Content")
             runStudioVerifyUpload(6)
@@ -4855,7 +4876,33 @@ abstract class BrowserActivity : AppCompatActivity() {
 
     /** Urai "only_one" / "none" / "ok|slot,slot" dari Rust — null =
      *  hanya 1 Space; lempar bila cacat (pemanggil pakai default aman). */
+    /** Fase 8: urai rencana pool di Rust (browser_logic), pemetaan
+     *  slot -> entri tetap Kotlin (Rust tidak kenal objek entri).
+     *  Logika lama jadi fallback bila native gagal / null. */
     private fun parseSwitchPool(
+        plan: String,
+        spaces: List<SpaceRegistry.SpaceEntry>
+    ): List<SpaceRegistry.SpaceEntry>? {
+        val packed = try {
+            RustBridge.nativeBrowserParseSwitchPool(plan, spaces.joinToString(",") { it.slot.toString() })
+        } catch (_: Throwable) { null } ?: return parseSwitchPoolLegacy(plan, spaces)
+        if (packed.startsWith("err|")) throw IllegalArgumentException(packed.removePrefix("err|"))
+        return when {
+            packed == "null" -> null
+            packed == "empty" -> emptyList()
+            packed.startsWith("ok|") -> {
+                val bySlot = spaces.associateBy { it.slot }
+                packed.removePrefix("ok|").split(",").map { slot ->
+                    bySlot[slot.toInt()] ?: throw IllegalArgumentException(
+                        "switch_pool slot tak dikenal: $slot"
+                    )
+                }
+            }
+            else -> throw IllegalArgumentException("switch_pool cacat: $plan")
+        }
+    }
+
+    private fun parseSwitchPoolLegacy(
         plan: String,
         spaces: List<SpaceRegistry.SpaceEntry>
     ): List<SpaceRegistry.SpaceEntry>? {
@@ -5120,15 +5167,15 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** v0.1.79 — snapshot terakhir Space ini bilang generating?
-     *  Pola sama seperti WatchdogGuardService.snapshotGenerating. */
+     *  Pola sama seperti WatchdogGuardService.snapshotGenerating.
+     *  Fase 8: baca flag di Rust (browser_logic), parse lama bila
+     *  native gagal. */
     private fun snapshotGenerating(): Boolean {
-        return try {
-            val f = java.io.File(filesDir, "api-page-$dataDirectorySuffix.json")
-            if (!f.isFile) false
-            else org.json.JSONObject(f.readText()).optBoolean("generating", false)
-        } catch (_: Exception) {
-            false
-        }
+        val f = java.io.File(filesDir, "api-page-$dataDirectorySuffix.json")
+        if (!f.isFile) return false
+        val text = try { f.readText() } catch (_: Exception) { return false }
+        val legacy = try { org.json.JSONObject(text).optBoolean("generating", false) } catch (_: Exception) { false }
+        return rustOr({ legacy }) { RustBridge.nativeBrowserSnapshotGenerating(text) }
     }
 
     /** v0.1.77 — simpan state WebView supaya onCreate bisa
@@ -6070,7 +6117,16 @@ abstract class BrowserActivity : AppCompatActivity() {
                 if (ttsRecordManual) {
                     ttsRecordManual = false
                     ttsFallbackDeadlineMs = 0
-                    if (ttsRecordGateVerdict == "ok") {
+                    // Fase 8: keputusan status diputuskan Rust
+                    // (browser_logic), ekspresi lama bila native
+                    // gagal / packed tidak lengkap.
+                    val packed = rustOr<String?>({ null }) {
+                        RustBridge.nativeBrowserTtsRecordSaveDecision(ttsRecordGateVerdict, ttsRecordGateDetail, dest.name, dest.length())
+                    }
+                    val p = packed?.split("|", limit = 4)
+                    if (p != null && p.size == 4) {
+                        writeTtsRecordStatus(p[0], p[1], p[2], p[3].toLongOrNull() ?: 0)
+                    } else if (ttsRecordGateVerdict == "ok") {
                         writeTtsRecordStatus("done", "rekaman tersimpan: ${dest.name} (${ttsRecordGateDetail})", dest.name, dest.length())
                     } else {
                         val detail = if (ttsRecordGateVerdict.isNotEmpty()) ttsRecordGateDetail else "rekaman tidak lengkap (verdict tidak diterima)"

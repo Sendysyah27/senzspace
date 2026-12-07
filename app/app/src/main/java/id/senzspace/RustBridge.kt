@@ -1430,4 +1430,66 @@ object RustBridge {
 
     @JvmStatic
     external fun nativeBridgeSnapshotPageJson(snap_json: String, space_name: String, now_ms: Long): String
+
+    // ---- Fase 8: logika murni BrowserActivity / ApiServer /
+    // FileManagerActivity / SpaceRegistry / LockActivity ----
+    @JvmStatic
+    external fun nativeBrowserCleanJs(js: String): String?
+
+    @JvmStatic
+    external fun nativeBrowserSnapshotGenerating(text: String): Boolean
+
+    @JvmStatic
+    external fun nativeBrowserApplyOrchFlags(flags: String): String?
+
+    @JvmStatic
+    external fun nativeBrowserTtsRecordStatusJson(status: String, detail: String, updatedMs: Long, file: String, bytes: Long): String?
+
+    @JvmStatic
+    external fun nativeBrowserStudioDashboardEmptyDataJson(): String?
+
+    @JvmStatic
+    external fun nativeBrowserStudioDashboardEmptyDetail(reason: String): String?
+
+    @JvmStatic
+    external fun nativeBrowserStudioPublishLabels(scheduled: Boolean): String?
+
+    @JvmStatic
+    external fun nativeBrowserStudioPublishRunningText(scheduled: Boolean): String?
+
+    @JvmStatic
+    external fun nativeBrowserParseSwitchPool(plan: String, slotsCsv: String): String?
+
+    @JvmStatic
+    external fun nativeBrowserTtsRecordSaveDecision(verdict: String, gateDetail: String, destName: String, destLen: Long): String?
+
+    @JvmStatic
+    external fun nativeFmZipCreate(filesJson: String, destPath: String): String?
+
+    @JvmStatic
+    external fun nativeFmUnzip(zipPath: String, destDir: String, destExisted: Boolean): String?
+
+    @JvmStatic
+    external fun nativeFmPaste(itemsJson: String, destDir: String, cut: Boolean): Long
+
+    @JvmStatic
+    external fun nativeApiShedFallbackJson(state: String, slot: Int): String?
+
+    @JvmStatic
+    external fun nativeApiQueuedFallbackJson(name: String, slot: Int, visible: Boolean, overlay: Boolean, keyRecording: Boolean, visibleNote: String, extraInner: String): String?
+
+    @JvmStatic
+    external fun nativeApiLaunchFallbackJson(name: String, slot: Int, visible: Boolean, overlay: Boolean, key: String, url: String, hiddenNote: String): String?
+
+    @JvmStatic
+    external fun nativeApiPageAgeFields(updatedMs: Long, nowMs: Long): String?
+
+    @JvmStatic
+    external fun nativeRegistryActivitySimpleName(slot: Int): String?
+
+    @JvmStatic
+    external fun nativeRegistryCleanupSlotFiles(dataDir: String, filesDir: String, suffix: String): Long
+
+    @JvmStatic
+    external fun nativeLockPinInputsDecision(mode: String, step: Int, verifyOk: Boolean, failures: Int, lockedOut: Boolean): String?
 }

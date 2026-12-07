@@ -91,6 +91,47 @@ pub fn lockout_remaining_ms(now_ms: i64, lockout_until_ms: i64) -> i64 {
     lockout_until_ms - now_ms
 }
 
+
+/// Keputusan input PIN — cermin `LockActivity.computePinInputs` Kotlin.
+/// `mode`: "verify" / "change" / lainnya; `step`: langkah saat ini.
+/// `verify_ok`: hasil `LockStore.verifyPin`; `failures`: hasil
+/// `LockStore.recordFailure` (hanya dipakai bila verifikasi gagal di
+/// mode verify); `locked_out`: hasil `LockStore.isLockedOut`.
+/// Keluaran packed `"ok|failures|locked"` (ok/locked 0/1).
+/// Efek samping (verify/record/reset) TETAP di Kotlin — di sini hanya
+/// percabangan murni.
+pub fn pin_inputs_decision(
+    mode: &str,
+    step: i64,
+    verify_ok: bool,
+    failures: i64,
+    locked_out: bool,
+) -> String {
+    let (ok, n, locked) = match mode {
+        "verify" => {
+            if verify_ok {
+                (true, 0, false)
+            } else {
+                (false, failures, locked_out)
+            }
+        }
+        "change" => {
+            if step == 0 && verify_ok {
+                (true, 0, false)
+            } else {
+                (false, 0, false)
+            }
+        }
+        _ => (false, 0, false),
+    };
+    format!(
+        "{}|{}|{}",
+        if ok { 1 } else { 0 },
+        n,
+        if locked { 1 } else { 0 }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +205,16 @@ mod tests {
         assert!(!is_locked_out(2_001, 2_000));
         assert_eq!(lockout_remaining_ms(1_000, 2_000), 1_000);
         assert_eq!(lockout_remaining_ms(3_000, 2_000), -1_000);
+    }
+
+    #[test]
+    fn pin_inputs_decision_cabang() {
+        assert_eq!(pin_inputs_decision("verify", 0, true, 0, false), "1|0|0");
+        assert_eq!(pin_inputs_decision("verify", 0, false, 2, false), "0|2|0");
+        assert_eq!(pin_inputs_decision("verify", 0, false, 3, true), "0|3|1");
+        assert_eq!(pin_inputs_decision("change", 0, true, 0, false), "1|0|0");
+        assert_eq!(pin_inputs_decision("change", 1, true, 0, false), "0|0|0");
+        assert_eq!(pin_inputs_decision("setup", 0, true, 0, false), "0|0|0");
+        assert_eq!(pin_inputs_decision("aneh", 0, true, 0, false), "0|0|0");
     }
 }

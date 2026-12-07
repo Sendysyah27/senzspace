@@ -45,6 +45,12 @@
 //!   (keputusan + pesan status VERBATIM, efek samping tetap Kotlin).
 //! - [`api_dispatch`]: tabel rute `ApiServer.route()` + kepala HTTP
 //!   `/download` + sanitasi nama file unduhan (`ApiServer.kt`).
+//! - [`browser_logic`]: logika murni host WebView — pembersih JS,
+//!   baca status snapshot, penerjemah flag orkestrator, status rekam
+//!   TTS, label dasbor Studio, parse pool alih Space, keputusan simpan
+//!   rekam TTS (`BrowserActivity.kt`).
+//! - [`fm_logic`]: logika murni File Manager — buat/ekstrak ZIP +
+//!   tempel salin/pindah (`FileManagerActivity.kt`).
 //! - [`bridge`]: gerbang jembatan JS, watchdog TTS, penulis status,
 //!   validasi consume Studio, parse hasil guard (`BrowserActivity.kt`,
 //!   `WatchdogGuardService.kt`, `KeepAliveService.kt`).
@@ -53,9 +59,11 @@ pub mod api_dispatch;
 pub mod api_http;
 pub mod api_routes;
 pub mod bridge;
+pub mod browser_logic;
 pub mod executor;
 pub mod executor_js;
 pub mod file_store;
+pub mod fm_logic;
 pub mod guard;
 pub mod jsonx;
 pub mod lock;

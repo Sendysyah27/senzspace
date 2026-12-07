@@ -95,6 +95,138 @@ pub fn download_filename_encoded(safe_name: &str) -> String {
     out
 }
 
+
+/// JSON fallback respons shed — cermin `shedFallbackJson` Kotlin
+/// (dipakai bila respons packed Rust null / gagal kirim).
+/// Urutan kunci persis org.json: action, slot, sent, landed, reason.
+/// `landed` boolean kecuali varian else -> string "unknown".
+pub fn shed_fallback_json(state: &str, slot: i64) -> String {
+    // landed: boolean tanpa kutip, kecuali varian else -> string "unknown".
+    let (sent, landed, reason): (bool, &str, &str) = match state {
+        "foreground" => (false, "false", "foreground-refused"),
+        "dead" => (false, "false", "dead-activity"),
+        "already-shed" => (false, "true", "confirmed"),
+        _ => (true, "\"unknown\"", "sent-awaiting-confirmation"),
+    };
+    format!(
+        "{{\"action\":\"shed\",\"slot\":{},\"sent\":{},\"landed\":{},\"reason\":{}}}",
+        slot,
+        sent,
+        landed,
+        serde_json::to_string(reason).unwrap()
+    )
+}
+
+/// JSON fallback respons queued — cermin `sendQueuedOrNotify` Kotlin
+/// (bila respons packed Rust null). `extra_inner` = isi objek JSON
+/// tambahan (tanpa kurung kurawal luar) atau "" bila tidak ada.
+/// Urutan kunci persis Kotlin: kunci-utama, slot, extra..., visible,
+/// via?, status, note?.
+pub fn queued_fallback_json(
+    name: &str,
+    slot: i64,
+    visible: bool,
+    overlay: bool,
+    key_recording: bool,
+    visible_note: &str,
+    extra_inner: &str,
+) -> String {
+    let mut s = String::from("{");
+    if key_recording {
+        s.push_str("\"recording\":true");
+    } else {
+        s.push_str(&format!(
+            "\"queued\":{}",
+            serde_json::to_string(name).unwrap()
+        ));
+    }
+    s.push_str(&format!(",\"slot\":{}", slot));
+    if !extra_inner.is_empty() {
+        s.push(',');
+        s.push_str(extra_inner);
+    }
+    // Persis Kotlin: cabang visible||overlay menulis visible TRUE
+    // hardcode (juga saat overlay-only), cabang tersembunyi FALSE.
+    if visible || overlay {
+        s.push_str(",\"visible\":true");
+    } else {
+        s.push_str(",\"visible\":false");
+    }
+    if overlay && !visible {
+        s.push_str(",\"via\":\"overlay\"");
+    }
+    if visible || overlay {
+        s.push_str(",\"status\":\"queued\"");
+        if !visible_note.is_empty() {
+            s.push_str(&format!(
+                ",\"note\":{}",
+                serde_json::to_string(visible_note).unwrap()
+            ));
+        }
+    } else {
+        s.push_str(",\"needs_tap\":true");
+        s.push_str(",\"status\":\"queued\"");
+        s.push_str(",\"note\":\"Tugas sedang berjalan di background — hasilnya dilaporkan setelah selesai (ketuk notifikasi kalau mau lihat)\"");
+    }
+    s.push('}');
+    s
+}
+
+/// JSON fallback respons buka/navigasi — cermin `sendLaunchOrNotify`
+/// Kotlin (bila respons packed Rust null). `url` kosong = tidak ada.
+/// Urutan kunci persis Kotlin: kunci-utama, slot, url?, visible,
+/// via? / needs_tap + note.
+pub fn launch_fallback_json(
+    name: &str,
+    slot: i64,
+    visible: bool,
+    overlay: bool,
+    key: &str,
+    url: &str,
+    hidden_note: &str,
+) -> String {
+    let mut s = String::from("{");
+    s.push_str(&format!(
+        "{}:{}",
+        serde_json::to_string(key).unwrap(),
+        serde_json::to_string(name).unwrap()
+    ));
+    s.push_str(&format!(",\"slot\":{}", slot));
+    if !url.is_empty() {
+        s.push_str(&format!(
+            ",\"url\":{}",
+            serde_json::to_string(url).unwrap()
+        ));
+    }
+    // Persis Kotlin: cabang visible||overlay menulis visible TRUE
+    // hardcode (juga saat overlay-only), cabang tersembunyi FALSE.
+    if visible || overlay {
+        s.push_str(",\"visible\":true");
+    } else {
+        s.push_str(",\"visible\":false");
+    }
+    if visible || overlay {
+        if overlay && !visible {
+            s.push_str(",\"via\":\"overlay\"");
+        }
+    } else {
+        s.push_str(",\"needs_tap\":true");
+        s.push_str(&format!(
+            ",\"note\":{}",
+            serde_json::to_string(hidden_note).unwrap()
+        ));
+    }
+    s.push('}');
+    s
+}
+
+/// Field umur snapshot `/page` — cermin lambda `enrich` di `route()`
+/// Kotlin: `"ageSec|stale"` (`stale` = 1 bila umur > 120 dtk).
+pub fn page_age_fields(updated_ms: i64, now_ms: i64) -> String {
+    let age_sec = ((now_ms - updated_ms) / 1000).max(0);
+    format!("{}|{}", age_sec, if age_sec > 120 { 1 } else { 0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +412,67 @@ mod tests {
             download_disposition(&ascii, &encoded),
             "attachment; filename=\"caf_ vo.mp4\"; filename*=UTF-8''caf%C3%A9%20vo.mp4"
         );
+    }
+
+    #[test]
+    fn shed_fallback_json_varian() {
+        assert_eq!(
+            shed_fallback_json("foreground", 3),
+            r#"{"action":"shed","slot":3,"sent":false,"landed":false,"reason":"foreground-refused"}"#
+        );
+        assert_eq!(
+            shed_fallback_json("dead", 1),
+            r#"{"action":"shed","slot":1,"sent":false,"landed":false,"reason":"dead-activity"}"#
+        );
+        assert_eq!(
+            shed_fallback_json("already-shed", 2),
+            r#"{"action":"shed","slot":2,"sent":false,"landed":true,"reason":"confirmed"}"#
+        );
+        assert_eq!(
+            shed_fallback_json("lain", 4),
+            r#"{"action":"shed","slot":4,"sent":true,"landed":"unknown","reason":"sent-awaiting-confirmation"}"#
+        );
+    }
+
+    #[test]
+    fn queued_fallback_json_varian() {
+        // Terlihat + extra + note.
+        assert_eq!(
+            queued_fallback_json("tugas-x", 2, true, false, false, "catatan", r#""files":["a"]"#),
+            r#"{"queued":"tugas-x","slot":2,"files":["a"],"visible":true,"status":"queued","note":"catatan"}"#
+        );
+        // Kunci recording, overlay menyala tapi tidak terlihat:
+        // Kotlin menulis visible TRUE hardcode di cabang ini.
+        assert_eq!(
+            queued_fallback_json("tugas-y", 5, false, true, true, "", ""),
+            r#"{"recording":true,"slot":5,"visible":true,"via":"overlay","status":"queued"}"#
+        );
+        // Tersembunyi: needs_tap + note tetap.
+        let j = queued_fallback_json("tugas-z", 1, false, false, false, "", "");
+        assert!(j.starts_with(r#"{"queued":"tugas-z","slot":1,"visible":false,"needs_tap":true,"status":"queued","note":"Tugas sedang berjalan di background"#));
+    }
+
+    #[test]
+    fn launch_fallback_json_varian() {
+        assert_eq!(
+            launch_fallback_json("S1", 1, true, false, "opened", "https://x", ""),
+            r#"{"opened":"S1","slot":1,"url":"https://x","visible":true}"#
+        );
+        assert_eq!(
+            launch_fallback_json("S2", 2, false, true, "navigated", "", ""),
+            r#"{"navigated":"S2","slot":2,"visible":true,"via":"overlay"}"#
+        );
+        let j = launch_fallback_json("S3", 3, false, false, "opened", "", "ketuk notifikasi");
+        assert_eq!(
+            j,
+            r#"{"opened":"S3","slot":3,"visible":false,"needs_tap":true,"note":"ketuk notifikasi"}"#
+        );
+    }
+
+    #[test]
+    fn page_age_fields_batas() {
+        assert_eq!(page_age_fields(1_000, 130_000), "129|1");
+        assert_eq!(page_age_fields(1_000, 50_000), "49|0");
+        assert_eq!(page_age_fields(5_000, 1_000), "0|0");
     }
 }
