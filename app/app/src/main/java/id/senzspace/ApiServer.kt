@@ -1055,8 +1055,8 @@ class ApiServer(private val ctx: Context) {
         client: Socket, entry: SpaceRegistry.SpaceEntry, packed: String?,
         visible: Boolean, overlay: Boolean,
         keyIsRecording: Boolean, visibleNote: String?,
-        extra: JSONObject.() -> Unit,
-        background: Boolean = false
+        background: Boolean = false,
+        extra: JSONObject.() -> Unit
     ) {
         if (packed != null && sendPackedJson(client, packed)) return
         // Fase 8: JSON fallback dibangun Rust (api_dispatch),
