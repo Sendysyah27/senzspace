@@ -69,6 +69,7 @@ pub mod bridge;
 pub mod browser_logic;
 pub mod executor;
 pub mod executor_js;
+pub mod effects;
 pub mod file_store;
 pub mod fm_logic;
 pub mod guard;

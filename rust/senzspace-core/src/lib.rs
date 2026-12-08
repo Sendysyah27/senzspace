@@ -4401,7 +4401,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeUiLauncherDisplayUrl(
 
 // ---- Fase 7: orchestrator / api_dispatch / bridge ----
 
-use profile_core::{adapter, api_dispatch, bridge, orchestrator};
+use profile_core::{adapter, api_dispatch, bridge, effects, orchestrator};
 
 // ---- orchestrator ----
 
@@ -4481,6 +4481,63 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeOrchPromptVerifySend(
         return std::ptr::null_mut();
     };
     let out = orchestrator::prompt_verify_send(&decision, tries_left);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeProgramPromptNext(state_json, event_json)` —
+/// satu langkah program prompt (`effects::prompt_next`); kembalikan
+/// `{"state":{...},"effects":[...]}`. Null bila string masuk gagal dibaca.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeProgramPromptNext(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString, event: JString,
+) -> jstring {
+    let Some(state) = get_string(&mut env, &state) else {
+        return std::ptr::null_mut();
+    };
+    let Some(event) = get_string(&mut env, &event) else {
+        return std::ptr::null_mut();
+    };
+    let out = effects::prompt_next(&state, &event);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeProgramTtsNext(state_json, event_json)` —
+/// satu langkah program TTS (`effects::tts_next`); kembalikan
+/// `{"state":{...},"effects":[...]}`. Null bila string masuk gagal dibaca.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeProgramTtsNext(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString, event: JString,
+) -> jstring {
+    let Some(state) = get_string(&mut env, &state) else {
+        return std::ptr::null_mut();
+    };
+    let Some(event) = get_string(&mut env, &event) else {
+        return std::ptr::null_mut();
+    };
+    let out = effects::tts_next(&state, &event);
+    new_jstring(&mut env, &out)
+}
+
+/// JNI: `RustBridge.nativeProgramStudioNext(state_json, event_json)` —
+/// satu langkah program Studio (`effects::studio_next`); kembalikan
+/// `{"state":{...},"effects":[...]}`. Null bila string masuk gagal dibaca.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeProgramStudioNext(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString, event: JString,
+) -> jstring {
+    let Some(state) = get_string(&mut env, &state) else {
+        return std::ptr::null_mut();
+    };
+    let Some(event) = get_string(&mut env, &event) else {
+        return std::ptr::null_mut();
+    };
+    let out = effects::studio_next(&state, &event);
     new_jstring(&mut env, &out)
 }
 

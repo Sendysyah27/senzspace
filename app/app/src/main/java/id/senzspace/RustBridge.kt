@@ -1241,6 +1241,18 @@ object RustBridge {
     @JvmStatic
     external fun nativeOrchPromptVerifySend(decision: String, tries_left: Long): String
 
+    // Fase 9: satu langkah program prompt (effects::prompt_next).
+    @JvmStatic
+    external fun nativeProgramPromptNext(state: String, event: String): String
+
+    // Fase 9: satu langkah program TTS (effects::tts_next).
+    @JvmStatic
+    external fun nativeProgramTtsNext(state: String, event: String): String
+
+    // Fase 9: satu langkah program Studio (effects::studio_next).
+    @JvmStatic
+    external fun nativeProgramStudioNext(state: String, event: String): String
+
     @JvmStatic
     external fun nativeOrchTtsDiagnose(decision: String, ta_labels: String, model_text: String, url_path: String, tries_left: Long, cycles: Long): String
 

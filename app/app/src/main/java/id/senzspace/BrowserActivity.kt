@@ -376,7 +376,9 @@ abstract class BrowserActivity : AppCompatActivity() {
                 "TTS timeout ${if (ttsEditorFound) 10 else 3} menit di halaman $currentUrl - mengumpulkan inventaris halaman"
             }
             writeTtsStatus("running", text)
-            runTtsDumpInventory(text)
+            // Fase 9: dump inventaris langsung (bukan langkah program) —
+            // watchdog menembak di luar rantai langkah.
+            runTtsDump("inventory", text, rustOr({ "" }) { RustBridge.nativeExecutorTtsDumpInventory() })
             return true
         }
         return state == "fired"
@@ -403,10 +405,7 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  chooser sudah dipanggil (dipakai tunggu upload);
      *  studioUploadFileName = nama file (tetap ada sesudah
      *  pendingStudioFile dikosongkan chooser — dipakai verifikasi
-     *  nama file di dialog upload); studioSelectFilesClicked =
-     *  tap "Select files" sudah dilakukan sekali di run ini
-     *  (v0.1.63 — jangan tap berulang, chooser kedua jatuh ke
-     *  pemilih file di layar karena file _inbox sudah terpakai). */
+     *  nama file di dialog upload). */
     private var pendingStudioAction: String? = null
     private var pendingStudioFile: java.io.File? = null
     private var pendingStudioTitle: String? = null
@@ -414,12 +413,7 @@ abstract class BrowserActivity : AppCompatActivity() {
     private var pendingStudioSchedule: String? = null
     private var studioRunning: Boolean = false
     private var studioChooserServed: Boolean = false
-    private var studioSelectFilesClicked: Boolean = false
-    private var studioDashboardEmptyRetried: Boolean = false
     private var studioUploadFileName: String? = null
-    private var studioVideoId: String? = null
-    private var studioChannelId: String? = null
-    private var studioUiLang: String = "en"
     private val studioHandler = Handler(Looper.getMainLooper())
 
     // v0.1.52 - snapshot halaman (API bridge, GET /page): pengaman
@@ -1486,8 +1480,8 @@ abstract class BrowserActivity : AppCompatActivity() {
                             // apa yang gagal (nama file + pesan), bukan
                             // "pemilih file tidak muncul" (menyesatkan).
                             // Status "failed" tetap ditulis
-                            // waitPromptChooser sesudah timeout; ini
-                            // hanya jejak diagnosa.
+                            // program prompt (langkah wait_chooser)
+                            // sesudah timeout; ini hanya jejak diagnosa.
                             val names = staged?.map { it.name }?.joinToString(", ")
                             writePromptStatus(
                                 "running",
@@ -1796,731 +1790,105 @@ abstract class BrowserActivity : AppCompatActivity() {
             return
         }
         promptRunning = true
-        // v0.1.40: prompt masuk Project - navigasi sendiri dari tombol
-        // kiri atas (sidebar) ke Project.
-        // v0.1.70: sesudah halaman Project kebuka, LANGSUNG diagnose
-        // composer halaman Project (mengetik di situ memulai chat baru
-        // DI DALAM project); tanpa klik "New chat" (tombol itu tidak
-        // ada di halaman Project).
-        if (pendingPromptProject != null && !promptProjectDone) {
-            writePromptStatus("running", "menuju Project ${pendingPromptProject}")
-            runPromptProject()
-        } else {
-            writePromptStatus("running", "mencari kolom chat Claude")
-            runPromptDiagnose(5)
-        }
+        // Fase 9: langkah prompt diputuskan Rust (effects::prompt_next);
+        // Kotlin hanya menjalankan efek + memberi hasil eval kembali.
+        runPromptProgram(promptInitialStateJson(), promptEventJson("start"))
     }
 
-    /** v0.1.40 - navigasi ke Project Claude dari dalam Space.
-     *  activity tidak tampil).
-     *  Langkah: klik tombol kiri atas (sidebar) -> klik nama Project
-     *  (by NAMA lewat sidebar — Project itu per-akun, tiap akun punya
-     *  ID project sendiri, JANGAN hardcode URL project) -> tunggu URL
-     *  /project/ (baca LIVE via JS, v0.1.70) -> diagnose composer
-     *  halaman Project langsung.
-     *  v0.1.80 (D2): cek dulu sidebar SUDAH terbuka (nama Project
-     *  sudah kelihatan) — bila ya, langsung pilih Project tanpa klik
-     *  toggle (toggle saat sidebar terbuka bisa menutupnya, dan
-     *  tombolnya sering tidak ketemu); pencarian toggle diperluas
-     *  ke button,[role="button"].
-     *  Semua jalan di background (WebView tetap mengeksekusi meski
-     */
-    private fun promptProjectJs(project: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptProject(project) }
-    }
-
-
-    private fun runPromptProject() {
-        if (pendingPromptText == null) return
-        val want = pendingPromptProject ?: return runPromptDiagnose(5)
-        val js = promptProjectJs(want)
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            when (clean) {
-                "open" -> runPromptPickProject()
-                "1" -> promptHandler.postDelayed({ runPromptPickProject() }, 1500)
-                else -> failPrompt("tombol sidebar (kiri atas) tidak ketemu - tidak bisa masuk Project")
-            }
-        }
-    }
-
-    private fun promptPickProjectJs(project: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptPickProject(project) }
-    }
-
-
-    private fun runPromptPickProject() {
-        val want = pendingPromptProject ?: return runPromptDiagnose(5)
-        val js = promptPickProjectJs(want)
-        webView.evaluateJavascript(js) { raw ->
-            val picked = cleanJs(raw)
-            if (picked.isBlank()) {
-                failPrompt("Project '$want' tidak ketemu di sidebar (cek nama Project-nya)")
-            } else {
-                writePromptStatus("running", "Project dipilih: $picked")
-                waitPromptProjectUrl(5)
-            }
-        }
-    }
-
-    private fun promptProjectUrlJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptProjectUrl() }
-    }
-
-
-    private fun waitPromptProjectUrl(triesLeft: Int) {
-        if (pendingPromptText == null) return
-        // v0.1.70 - baca URL LIVE via JS: currentUrl hanya update di
-        // onPageStarted/onPageFinished, sedangkan navigasi sidebar
-        // Claude itu SPA (pushState, tanpa full load) -> cache basi
-        // dan wait ini tidak pernah melihat "/project/".
-        val js = promptProjectUrlJs()
-        webView.evaluateJavascript(js) { raw ->
-            if (pendingPromptText == null) return@evaluateJavascript
-            val liveUrl = cleanJs(raw)
-            if (liveUrl.contains("/project/")) {
-                // Composer halaman Project SUDAH ADA; mengetik di situ
-                // memulai chat baru DI DALAM project — tidak perlu klik
-                // "New chat" (tombol itu tidak ada di halaman Project).
-                // Tandai selesai supaya onPageFinished berikutnya tidak
-                // mengulang flow Project (penjaga maybeRunApiPrompt).
-                promptProjectDone = true
-                runPromptDiagnose(5)
-            } else if (triesLeft <= 0) {
-                failPrompt("halaman Project tidak kebuka (URL sekarang: $liveUrl)")
-            } else {
-                promptHandler.postDelayed({ waitPromptProjectUrl(triesLeft - 1) }, 2000)
-            }
-        }
-    }
-
-    /** Langkah 1: kolom chat (ProseMirror) ada? Balik "1|1|label,label"
-     *  = composer ada | tombol kirim ada | aria-label tombol form.
-     */
-    private fun promptDiagnoseJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptDiagnose() }
-    }
-
-
-    // ================= ORKESTRATOR FASE 7 =================
-    // Transisi packed Rust "next|arg|tries|delay|kind|flags|text"
-    // (orchestrator.rs): keputusan langkah + pesan VERBATIM pindah ke
-    // Rust; Kotlin di sini hanya menerapkan efek samping Android
-    // (tulis status, Handler, tap, WebView) + memanggil langkah berikut.
-    // Packed kosong HANYA bisa berarti JNI tidak menjawab — applier
-    // gagal jujur (jangan diam/stuck tanpa status).
-    private data class OrchTransition(
-        val next: String, val arg: String, val tries: Int, val delay: Long,
-        val kind: String, val flags: String, val text: String
-    )
-
-    private fun parseOrchTransition(packed: String): OrchTransition {
-        val p = packed.split("|", limit = 7)
-        return OrchTransition(
-            p.getOrNull(0).orEmpty(),
-            p.getOrNull(1).orEmpty(),
-            p.getOrNull(2)?.toIntOrNull() ?: 0,
-            p.getOrNull(3)?.toLongOrNull() ?: 0L,
-            p.getOrNull(4).orEmpty(),
-            p.getOrNull(5).orEmpty(),
-            p.getOrNull(6).orEmpty()
-        )
-    }
-
-    /** Terapkan flag efek-samping bidang dari transisi Rust.
-     *  "load_home" + "direct_record" TIDAK di sini — ditangani
-     *  applyTtsTransition pada titik yang tepat (sesudah tulis
-     *  status, sebelum langkah berikut). Fase 8: pemetaan flag ->
-     *  penugasan diputuskan Rust (browser_logic::apply_orch_flags),
-     *  Kotlin hanya menerapkan penugasannya (state + efek
-     *  removeCallbacks tetap milik Kotlin). */
-    private fun applyOrchFlags(flags: String) {
-        if (flags.isEmpty()) return
-        val packed = rustOr({ "" }) { RustBridge.nativeBrowserApplyOrchFlags(flags) ?: "" }
-        if (packed.isEmpty()) return
-        for (a in packed.split(";")) {
-            val parts = a.split("=", limit = 2)
-            val k = parts.getOrNull(0).orEmpty()
-            val v = parts.getOrNull(1).orEmpty()
-            when (k) {
-                "editor_found" -> { ttsEditorFound = true; ttsCreateAttempts = 0 }
-                "cycles" -> ttsDiagnoseCycles++
-                "clear_prompt" -> { promptRunning = false; pendingPromptText = null; pendingPromptFiles = null }
-                "clear_studio" -> { studioRunning = false; pendingStudioAction = null }
-                "clear_studio_upload" -> {
-                    studioRunning = false; pendingStudioAction = null
-                    pendingStudioFile = null; pendingStudioTitle = null
-                    pendingStudioDescription = null; pendingStudioSchedule = null
-                    studioUploadFileName = null
-                }
-                "select_clicked" -> studioSelectFilesClicked = true
-                "empty_retried" -> studioDashboardEmptyRetried = true
-                "run_reset" -> { ttsDownloadRetried = false; ttsDownloadInfo = ""; ttsDownloadCandidates = "" }
-                "tts_done" -> {
-                    ttsRunning = false; pendingTtsScript = null
-                    ttsFallbackDeadlineMs = 0
-                    ttsHandler.removeCallbacks(ttsWatchdogRunnable)
-                }
-                "download_retried" -> ttsDownloadRetried = true
-                "style_attempt" -> v.toIntOrNull()?.let { ttsStyleAttempt = it }
-            }
-        }
-    }
-
-    /** Terapkan transisi prompt. True = transisi memutuskan (status
-     *  ditulis / langkah berikut dijadwalkan); false = next
-     *  "continue" (Kotlin lanjut — tidak dipakai keluarga prompt). */
-    private fun applyPromptTransition(packed: String, occBefore: Int = 0, turnsBefore: Int = 0): Boolean {
-        if (packed.isEmpty()) {
-            failPrompt("transisi orkestrator gagal (JNI tidak menjawab)")
-            return true
-        }
-        val t = parseOrchTransition(packed)
-        if (t.next == "continue") return false
-        applyOrchFlags(t.flags)
-        when (t.kind) {
-            "running" -> writePromptStatus("running", t.text)
-            "sent" -> writePromptStatus("sent", t.text)
-            "fail" -> failPrompt(t.text)
-        }
-        if (t.kind == "fail" || t.kind == "sent") return true
-        if (t.next == "none" || t.next.isEmpty() || t.next == "done") return true
-        val call: () -> Unit = when (t.next) {
-            "attach" -> ::runPromptAttach
-            "fill" -> ::runPromptFill
-            "fill_verify" -> ::runPromptFillVerify
-            "send" -> ::runPromptSend
-            "diagnose" -> { { runPromptDiagnose(t.tries) } }
-            "verify_send" -> { { runPromptVerifySend(t.tries, occBefore, turnsBefore) } }
-            else -> { {} }
-        }
-        if (t.delay > 0) promptHandler.postDelayed({ call() }, t.delay) else call()
-        return true
-    }
-
-    /** Terapkan transisi TTS. `voice`/`probe`/`attempt` = konteks
-     *  langkah style; `tapX`/`tapY` = titik tap (CSS px x scale)
-     *  untuk tap_create/tap_download. True = transisi memutuskan;
-     *  false = next "continue"/"attempt_fill"/"menu_reopen"
-     *  (langkah lanjut dengan logika bersarangnya sendiri). */
-    private fun applyTtsTransition(
-        packed: String,
-        voice: String? = null,
-        probe: String? = null,
-        attempt: Int = 0,
-        tapX: Float? = null,
-        tapY: Float? = null
-    ): Boolean {
-        if (packed.isEmpty()) {
-            failTts("transisi orkestrator gagal (JNI tidak menjawab)")
-            return true
-        }
-        val t = parseOrchTransition(packed)
-        if (t.next == "continue" || t.next == "attempt_fill" || t.next == "menu_reopen") {
-            applyOrchFlags(t.flags)
-            if (t.kind == "running") writeTtsStatus("running", t.text)
-            return false
-        }
-        applyOrchFlags(t.flags)
-        when (t.kind) {
-            "running" -> writeTtsStatus("running", t.text)
-            "done" -> writeTtsStatus("done", t.text)
-            "fail" -> failTts(t.text)
-        }
-        if (t.kind == "fail") return true
-        if (t.next == "none" || t.next.isEmpty() || t.next == "done") return true
-        val flagSet = t.flags.split(",").toSet()
-        if (flagSet.contains("load_home") && ::webView.isInitialized) {
-            webView.loadUrl("https://aistudio.google.com/")
-        }
-        if (flagSet.contains("direct_record")) {
-            ttsDirectRecordStarted = true
-            startDirectRecord(ttsDirectRecordFileName(), manual = false)
-        }
-        when (t.next) {
-            "tap_create" -> {
-                if (tapX != null && tapY != null) ttsTapAt(tapX, tapY)
-            }
-            "tap_download" -> {
-                if (tapX != null && tapY != null) ttsTapAt(tapX, tapY)
-            }
-            "script_after_sheet" -> {
-                closeSpeakerSheet { closed ->
-                    writeTtsStatus("running", "voice dipilih: ${t.arg} - sheet Speaker ${if (closed) "ditutup" else "tidak ketemu tombol tutupnya, lanjut"} - mengisi naskah")
-                    ttsHandler.postDelayed({ runTtsScript() }, 800)
-                }
-                return true
-            }
-        }
-        val call: () -> Unit = when (t.next) {
-            "style" -> ::runTtsStyle
-            "speaker" -> ::runTtsSpeaker
-            "model_flow" -> ::runTtsAutoOpen
-            "auto_open_panel" -> { { runTtsAutoOpenPanel(t.tries) } }
-            "auto_open_picker" -> ::runTtsAutoOpenPicker
-            "auto_open_pick" -> ::runTtsAutoOpenPick
-            "auto_open_close" -> ::runTtsAutoOpenClose
-            "create_dialog" -> ::runTtsCreateDialog
-            "pick_model_card" -> ::runTtsPickModelCard
-            "pick_model_entry" -> ::runTtsPickModelEntry
-            "pick_speaker" -> ::runTtsPickSpeaker
-            "diagnose" -> { { runTtsDiagnose(t.tries) } }
-            "run" -> ::runTtsRun
-            "wait_done" -> { { waitTtsDone(t.tries) } }
-            "download" -> ::runTtsDownload
-            "wait_file" -> { { waitTtsFile(t.tries) } }
-            "wait_style_button" -> { { waitTtsStyleButton(t.tries, voice ?: "", attempt) } }
-            "wait_style_field" -> { { waitTtsStyleField(t.tries, voice ?: "", probe ?: "", attempt) } }
-            "verify_style" -> { { verifyTtsStyleClosed(voice ?: "", probe ?: "", attempt) } }
-            "retry_style" -> { { retryTtsStyle(voice ?: "", probe ?: "", attempt) } }
-            "style_retry" -> { { ensureStyleMenuOpen(voice ?: "", probe ?: "", t.tries) { waitTtsStyleField(10, voice ?: "", probe ?: "", t.tries) } } }
-            "dump_inventory" -> { { runTtsDumpInventory(t.arg) } }
-            "dump_menu" -> { { runTtsDumpMenu(t.arg) } }
-            "dump_buttons" -> ::runTtsDumpButtons
-            "dump_style" -> ::runTtsDumpStyle
-            "tap_create" -> { { runTtsDiagnose(t.tries) } }
-            "tap_download" -> { { waitTtsFile(t.tries) } }
-            else -> { {} }
-        }
-        if (t.delay > 0) ttsHandler.postDelayed({ call() }, t.delay) else call()
-        return true
-    }
-
-    /** Terapkan transisi Studio. `data` = objek JSON untuk status
-     *  "done"; `title`/`tries`/`contentUrl`/`verifyJs`/`tapX`/`tapY`
-     *  = konteks langkah. True = transisi memutuskan; false =
-     *  next "continue"/"time12" (langkah lanjut bersarang). */
-    private fun applyStudioTransition(
-        packed: String,
-        data: org.json.JSONObject? = null,
-        title: String? = null,
-        tries: Int = 0,
-        contentUrl: String? = null,
-        verifyJs: String? = null,
-        tapX: Float? = null,
-        tapY: Float? = null
-    ): Boolean {
-        if (packed.isEmpty()) {
-            failStudio("transisi orkestrator gagal (JNI tidak menjawab)")
-            return true
-        }
-        val t = parseOrchTransition(packed)
-        if (t.next == "continue" || t.next == "time12") return false
-        applyOrchFlags(t.flags)
-        when (t.kind) {
-            "running" -> writeStudioStatus("running", t.text)
-            "done" -> writeStudioStatus("done", t.text, data)
-            "fail" -> failStudio(t.text)
-            "fail_evidence" -> failStudioWithEvidence(t.text)
-        }
-        if (t.kind == "fail" || t.kind == "fail_evidence") return true
-        if (t.next == "none" || t.next.isEmpty() || t.next == "done") return true
-        when (t.next) {
-            "diag_dump_fail" -> {
-                webView.evaluateJavascript(studioWaitDialogDiagJs()) { rawDiag ->
-                    val diag = cleanJs(rawDiag).take(400)
-                    webView.evaluateJavascript(studioDumpJs()) { rawDump ->
-                        val dump = cleanJs(rawDump).take(300)
-                        failStudio("dialog upload tidak kebuka sesudah file dipilih (chooser tersaji: ${if (t.arg == "1") "ya" else "tidak"}; $diag; $dump)")
-                    }
-                }
-                return true
-            }
-            "dump_fail_create" -> {
-                webView.evaluateJavascript(studioDumpJs()) { rawDump ->
-                    val dump = cleanJs(rawDump).take(300)
-                    failStudio("tombol Create tidak ketemu di Studio ($dump)")
-                }
-                return true
-            }
-            "dashboard_empty" -> {
-                finishStudioDashboardEmpty(t.arg)
-                return true
-            }
-            "open_create_menu" -> {
-                studioOpenCreateMenu()
-                return true
-            }
-            "click_then_verify_next" -> {
-                val step = t.arg
-                val labels = org.json.JSONArray(listOf("next", "berikutnya")).toString()
-                studioClickThenVerify(labels, verifyJs ?: "", true, false, {
-                    writeStudioStatus("running", "masuk langkah $step")
-                    val after = rustOr({ "visibility_run" }) { RustBridge.nativeOrchStudioNextAfterClick(step) }
-                    when (after) {
-                        "checks" -> runStudioNext("checks")
-                        "visibility" -> runStudioNext("visibility")
-                        else -> runStudioVisibility()
-                    }
-                }, {
-                    failStudio("tombol Next tidak membawa ke langkah $step")
-                })
-                return true
-            }
-            "tap_select_files" -> {
-                if (tapX != null && tapY != null) studioTapAt(tapX, tapY)
-            }
-            "load_content_url" -> {
-                if (contentUrl != null) webView.loadUrl(contentUrl)
-                studioHandler.postDelayed({ runStudioVerifyUploadCheck(title ?: "", tries) }, t.delay)
-                return true
-            }
-            "go_content" -> {
-                runStudioGoContent({ runStudioVerifyUploadCheck(title ?: "", tries) })
-                return true
-            }
-        }
-        val call: () -> Unit = when (t.next) {
-            "dashboard" -> { { runStudioDashboard(t.tries) } }
-            "videos" -> { { runStudioVideos(t.tries) } }
-            "upload_diagnose" -> { { runStudioUploadDiagnose(t.tries) } }
-            "wait_dialog" -> { { runStudioWaitDialog(t.tries) } }
-            "fill_title" -> ::runStudioFillTitle
-            "fill_description" -> ::runStudioFillDescription
-            "pick_audience" -> ::runStudioPickAudience
-            "processing" -> { { waitStudioProcessing(t.tries) } }
-            "next_step" -> { { runStudioNext(t.arg) } }
-            "next_enabled" -> { { waitStudioNextEnabled(t.arg, verifyJs ?: "", t.tries) } }
-            "click_select_files" -> { { runStudioClickSelectFiles(t.tries) } }
-            "tap_select_files" -> { { runStudioWaitDialog(tries) } }
-            "verify_upload_check" -> { { runStudioVerifyUploadCheck(title ?: "", t.tries) } }
-            "check" -> { { runStudioVerifyUploadCheck(title ?: "", tries) } }
-            "fill_schedule" -> ::runStudioFillSchedule
-            "click_publish" -> ::runStudioClickPublish
-            "visibility" -> ::runStudioVisibility
-            else -> { {} }
-        }
-        if (t.delay > 0) studioHandler.postDelayed({ call() }, t.delay) else call()
-        return true
-    }
-
-    private fun runPromptDiagnose(triesLeft: Int) {
-        if (pendingPromptText == null) return
-        val js = promptDiagnoseJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan diagnose composer di Rust
-            // ("keputusan\nlabel-tombol").
-            val (decision, labels) = try {
-                val packed = RustBridge.nativeExecutorPromptDiagnoseDecision(clean, triesLeft.toLong())
-                val p = packed.split("\n", limit = 2)
-                p.getOrNull(0).orEmpty() to p.getOrNull(1).orEmpty()
-            } catch (_: Throwable) {
-                "" to ""
-            }
-            // Fase 7: keputusan diagnose composer di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchPromptDiagnose(decision, labels, !pendingPromptFiles.isNullOrEmpty(), triesLeft.toLong()) }
-            applyPromptTransition(t)
-
-        }
-    }
-
-    /** Langkah 2 (bila ada file): ketuk tombol attach, tunggu chooser
-     *  disodori file, tunggu 3 dtk, cek chip lampiran muncul.
-     *  v0.1.70 - MENU ATTACH: di composer halaman Project, klik attach
-     *  membuka MENU ("Upload from device" / "Unggah dari perangkat"),
-     *  bukan chooser langsung. Menu bisa juga sudah terbuka dari
-     *  percobaan sebelumnya -> cek item menu DULU sebelum ketuk attach
-     *  (ketuk attach saat menu terbuka malah menutup menu). Pencarian
-     *  item menu by teks + visibility, BUKAN koordinat (posisi menu
-     *  mengikuti tinggi composer).
-     *  v0.1.80 - TAP BENERAN (bukan klik JS): klik JS .click() TIDAK
-     *  memicu <input type=file> Claude — akar "pemilih file tidak
-     *  muncul" (lihat clickAttachMenuItem / clickAttachButton). */
-    private fun runPromptAttach() {
+    // ================= PROGRAM PROMPT FASE 9 =================
+    // Protokol efek ada di rust/profile-core/src/effects.rs.
+    // State JSON dipegang Kotlin secara opak; event "timer" memakai
+    // chooser_served live dari field (callback Android, bukan program).
+    private fun promptInitialStateJson(): String {
         val files = pendingPromptFiles ?: emptyList()
-        promptChooserServed = false
-        writePromptStatus("running", "mencari item menu unduh (${files.size} file)")
-        clickAttachMenuItem { clicked ->
-            if (pendingPromptText == null) return@clickAttachMenuItem
-            if (clicked) {
-                waitPromptChooser(20)
-            } else {
-                clickAttachButton()
-            }
-        }
+        val o = org.json.JSONObject()
+        o.put("step", "start")
+        o.put("tries", 5)
+        o.put("occ", 0)
+        o.put("turns", 0)
+        val names = org.json.JSONArray()
+        for (f in files) names.put(f.name)
+        o.put("files", names)
+        o.put("text", pendingPromptText ?: "")
+        o.put("project", pendingPromptProject ?: "")
+        o.put("project_done", promptProjectDone)
+        o.put("menu_after_button", false)
+        return o.toString()
     }
 
-    /** v0.1.70 - cari item menu "Upload from device" / "Unggah dari
-     *  DOM) menang. Callback true = diketuk (rect ketemu).
-     *  perangkat" yang TERLIHAT lalu klik; callback true = diklik.
-     *  Bila beberapa elemen cocok (induk + anak), ambil yang
-     *  TERAKHIR di urutan DOM = yang paling dalam/spesifik.
-     *  v0.1.80 - TAP BENERAN: JS hanya mengembalikan pusat rect
-     *  elemen terlihat (vis() gaya Studio: offsetParent + rect di
-     *  viewport + computed visibility/display/opacity — offsetParent
-     *  saja meloloskan elemen tersembunyi/duplikat), Kotlin mengetuk
-     *  titik itu via studioTapAt (dispatchTouchEvent DOWN+UP, pola
-     *  ttsTapAt/studioTapAt). Label exact didahulukan atas contains;
-     *  di antara yang sejenis, yang TERDALAM (paling akhir di urutan
-     */
-    private fun promptAttachMenuItemJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptAttachMenuItem() }
+    private fun promptEventJson(ev: String, r: String? = null): String {
+        val o = org.json.JSONObject()
+        o.put("ev", ev)
+        if (r != null) o.put("r", r)
+        o.put("chooser_served", promptChooserServed)
+        return o.toString()
     }
 
-
-    private fun clickAttachMenuItem(onDone: (Boolean) -> Unit) {
-        val js = promptAttachMenuItemJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            val parts = clean.split("|")
-            val x = parts.getOrNull(0)?.toFloatOrNull()
-            val y = parts.getOrNull(1)?.toFloatOrNull()
-            if (parts.size < 4 || x == null || y == null) {
-                onDone(false)
-                return@evaluateJavascript
-            }
-            val tag = parts[2]
-            val label = parts[3]
-            writePromptStatus("running", "item menu unduh diketuk: $label ($tag) @$x,$y")
-            studioTapAt(x, y)
-            onDone(true)
-        }
-    }
-
-    /** Ketuk tombol attach (perilaku lama), lalu tunggu ~1,5 dtk dan
-     *  attach Claude dengan andal (pelajaran v0.1.76).
-     *  coba lagi item menu — bila menu muncul, ketuk; bila tidak ada
-     *  menu (chooser langsung terbuka, seperti di chat biasa),
-     *  langsung tunggu chooser.
-     *  v0.1.80 - TAP BENERAN: JS hanya mengembalikan pusat rect
-     *  tombol attach yang terlihat (vis() gaya Studio), Kotlin
-     *  mengetuk via studioTapAt. Klik JS .click() tidak memicu menu
-     */
-    private fun promptAttachButtonJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptAttachButton() }
-    }
-
-
-    private fun clickAttachButton() {
-        val js = promptAttachButtonJs()
-        writePromptStatus("running", "mencari tombol attach (${pendingPromptFiles?.size ?: 0} file)")
-        webView.evaluateJavascript(js) { raw ->
-            if (pendingPromptText == null) return@evaluateJavascript
-            val clean = cleanJs(raw)
-            val parts = clean.split("|")
-            val x = parts.getOrNull(0)?.toFloatOrNull()
-            val y = parts.getOrNull(1)?.toFloatOrNull()
-            val label = if (parts.size > 2) parts.drop(2).joinToString("|") else ""
-            if (x == null || y == null || label.isBlank()) {
-                failPrompt("tombol attach Claude tidak ketemu - cek /prompt-status tombol")
-                return@evaluateJavascript
-            }
-            writePromptStatus("running", "tombol attach diketuk: $label @$x,$y")
-            studioTapAt(x, y)
-            promptHandler.postDelayed({
-                clickAttachMenuItem {
-                    if (pendingPromptText == null) return@clickAttachMenuItem
-                    waitPromptChooser(20)
-                }
-            }, 1500)
-        }
-    }
-
-    private fun waitPromptChooser(triesLeft: Int) {
-        if (promptChooserServed) {
-            promptHandler.postDelayed({ runPromptCheckAttached() }, 3000)
+    private fun runPromptProgram(stateJson: String, eventJson: String) {
+        if (pendingPromptText == null) return
+        val out = rustOr({ "" }) { RustBridge.nativeProgramPromptNext(stateJson, eventJson) ?: "" }
+        if (out.isEmpty()) {
+            failPrompt("program prompt gagal (JNI tidak menjawab)")
             return
         }
-        if (triesLeft <= 0) {
-            failPrompt("tombol attach diklik tapi pemilih file tidak muncul")
+        try {
+            val obj = org.json.JSONObject(out)
+            val nextState = obj.optJSONObject("state")?.toString() ?: stateJson
+            val effects = obj.optJSONArray("effects") ?: org.json.JSONArray()
+            runPromptEffects(effects, nextState, 0)
+        } catch (_: Exception) {
+            failPrompt("program prompt gagal (hasil tidak bisa dibaca)")
+        }
+    }
+
+    private fun runPromptEffects(effects: org.json.JSONArray, stateJson: String, index: Int) {
+        if (pendingPromptText == null) return
+        if (index >= effects.length()) {
+            // Daftar habis tanpa eval/wait/fail/done (jangan diam):
+            // masukkan lagi sebagai timer — program memancarkan probe
+            // langkah yang sedang berjalan.
+            runPromptProgram(stateJson, promptEventJson("timer"))
             return
         }
-        promptHandler.postDelayed({ waitPromptChooser(triesLeft - 1) }, 500)
-    }
-
-    private fun promptCheckAttachedJs(namesJson: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptCheckAttached(namesJson) }
-    }
-
-
-    private fun runPromptCheckAttached() {
-        val files = pendingPromptFiles ?: emptyList()
-        val namesJson = org.json.JSONArray(files.map { it.name }).toString()
-        val js = promptCheckAttachedJs(namesJson)
-        webView.evaluateJavascript(js) { raw ->
-            val found = cleanJs(raw)
-            val n = if (found.isBlank()) 0 else found.split(",").size
-            if (n >= files.size) {
-                writePromptStatus("running", "lampiran muncul: $found")
-                runPromptFill()
-            } else {
-                failPrompt("lampiran tidak muncul semua ($found dari ${files.size})")
+        val e = effects.optJSONObject(index)
+            ?: return runPromptEffects(effects, stateJson, index + 1)
+        when (e.optString("k")) {
+            "status" -> {
+                writePromptStatus(e.optString("s"), e.optString("t"))
+                runPromptEffects(effects, stateJson, index + 1)
             }
-        }
-    }
-
-    /** Langkah 3: isi teks prompt ke kolom chat (insertText).
-     *  (isi kolom, 80 karakter pertama).
-     *  v0.1.61 - KOLOM DIBERSIHKAN DULU: isi lama dibaca sebelum isi
-     *  baru. Kosong -> langsung isi. Sama persis dengan teks pending
-     *  (sisa percobaan sebelumnya) -> hapus dulu (select-all +
-     *  delete, fallback textContent='' + event input) lalu isi.
-     *  Berisi teks LAIN -> gagal jujur "kolom chat berisi teks lain"
-     *  + 80 karakter pertama — teks itu TIDAK disentuh dan TIDAK
-     *  dikirim (insertText tanpa clear sebelumnya menempelkan teks
-     *  baru ke sisa lama).
-     *  v0.1.67 - ISI DIBERITAHUKAN KE FRAMEWORK (OPT-1):
-     *  execCommand telanjang tidak memberitahu model ProseMirror
-     *  Claude bahwa teks berubah — DOM berisi teks tapi tombol Send
-     *  tetap nonaktif ("tombol kirim nonaktif"). Pola ttsFillJs:
-     *  execCommand dulu; bila isi sesudahnya != teks yang diminta,
-     *  fallback textContent + InputEvent('input',
-     *  inputType:'insertText') + Event('input') + Event('change'),
-     *  lalu isi ulang tertunda 300 ms bila framework menghapus
-     *  nilainya. Verifikasi sesudah clear: clear yang gagal (isi
-     *  lama masih ada) -> gagal jujur, jangan lanjut isi. Verifikasi
-     *  akhir (runPromptFillVerify, 500 ms sesudah isi): innerText
-     *  (normalisasi) HARUS == teks yang diminta DAN tombol Send ada
-     *  dan tidak disabled — bila tidak, gagal jujur dengan bukti
-     */
-    private fun promptFillJs(text: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptFill(text) }
-    }
-
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    private fun runPromptFill() {
-        val text = pendingPromptText ?: return
-        val js = promptFillJs(text)
-        writePromptStatus("running", "mengisi teks prompt")
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: klasifikasi hasil isi di Rust ("kode\ndetail").
-            val (code, detail) = try {
-                val packed = RustBridge.nativeExecutorClassifyPromptFill(clean)
-                val p = packed.split("\n", limit = 2)
-                p.getOrNull(0).orEmpty() to p.getOrNull(1).orEmpty()
-            } catch (_: Throwable) {
-                "" to ""
+            "tap" -> {
+                studioTapAt(e.optDouble("x").toFloat(), e.optDouble("y").toFloat())
+                runPromptEffects(effects, stateJson, index + 1)
             }
-            // Fase 7: klasifikasi hasil isi di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchPromptFill(code, detail) }
-            applyPromptTransition(t)
-
-        }
-    }
-
-    /** Langkah 3b (v0.1.67, OPT-1): verifikasi akhir isi kolom
-     *  lanjut ke runPromptSend.
-     *  sesudah jeda isi-ulang 300 ms — innerText (normalisasi)
-     *  HARUS sama persis dengan teks pending DAN tombol Send ada
-     *  dan tidak disabled. Gagal -> failPrompt jujur dengan bukti
-     *  (isi kolom 80 karakter pertama / keadaan tombol), JANGAN
-     */
-    private fun promptFillVerifyJs(text: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptFillVerify(text) }
-    }
-
-
-    private fun runPromptFillVerify() {
-        val text = pendingPromptText ?: return
-        val js = promptFillVerifyJs(text)
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: klasifikasi hasil verifikasi isi di Rust
-            // ("kode\ndetail").
-            val (code, detail) = try {
-                val packed = RustBridge.nativeExecutorClassifyPromptFillVerify(clean)
-                val p = packed.split("\n", limit = 2)
-                p.getOrNull(0).orEmpty() to p.getOrNull(1).orEmpty()
-            } catch (_: Throwable) {
-                "" to ""
+            "set" -> {
+                when (e.optString("f")) {
+                    "project_done" -> promptProjectDone = e.optBoolean("v")
+                    "chooser_served" -> promptChooserServed = e.optBoolean("v")
+                }
+                runPromptEffects(effects, stateJson, index + 1)
             }
-            // Fase 7: klasifikasi hasil verifikasi isi di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchPromptFillVerify(code, detail) }
-            applyPromptTransition(t)
-
-        }
-    }
-
-    /** Langkah 4: klik tombol kirim. v0.1.61 - klik SAJA bukan bukti
-     *  lagi lolos sebagai "sent" (false positive).
-     *  terkirim: sesudah klik, verifikasi lewat runPromptVerifySend
-     *  (~10 dtk) sebelum menulis status "sent". Tombol kirim tidak
-     *  ada karena Claude sedang menjawab (tombol berubah jadi Stop)
-     *  -> gagal jujur "Claude sedang menjawab" (teks tetap di kolom
-     *  chat — percobaan berikut akan menolaknya lewat aturan
-     *  runPromptFill, bukan menimpanya diam-diam).
-     *  v0.1.67 - SIDIK JARI SEBELUM KLIK (OPT-2): sebelum klik,
-     *  hitung kemunculan teks prompt di body + jumlah elemen
-     *  user-turn ([data-testid="user-message"]) — dikirim ke
-     *  runPromptVerifySend sebagai baseline; verifikasi mewajibkan
-     *  angka itu BERTAMBAH, supaya teks basi di pesan Claude
-     *  sendiri ("tulis 'continue last checkpoint' lagi") tidak
-     */
-    private fun promptSendJs(text: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptSend(text) }
-    }
-
-
-    private fun runPromptSend() {
-        val text = pendingPromptText ?: return
-        val js = promptSendJs(text)
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: klasifikasi hasil klik kirim di Rust
-            // ("kode|occ|turns" sidik jari OPT-2).
-            val (code, occBefore, turnsBefore) = try {
-                val packed = RustBridge.nativeExecutorClassifyPromptSend(clean)
-                val p = packed.split("|")
-                Triple(
-                    p.getOrNull(0).orEmpty(),
-                    p.getOrNull(1)?.toIntOrNull() ?: 0,
-                    p.getOrNull(2)?.toIntOrNull() ?: 0
-                )
-            } catch (_: Throwable) {
-                Triple("", 0, 0)
+            "fail" -> failPrompt(e.optString("t"))
+            "done" -> {
+                promptRunning = false
+                pendingPromptText = null
+                pendingPromptFiles = null
+                writePromptStatus(e.optString("s"), e.optString("t"))
             }
-            // Fase 7: klasifikasi hasil klik kirim di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchPromptSend(code) }
-            applyPromptTransition(t, occBefore, turnsBefore)
-
+            "wait" -> promptHandler.postDelayed({
+                runPromptProgram(stateJson, promptEventJson("timer"))
+            }, e.optLong("ms"))
+            "eval" -> {
+                val js = e.optString("js")
+                webView.evaluateJavascript(js) { raw ->
+                    if (pendingPromptText == null) return@evaluateJavascript
+                    runPromptProgram(stateJson, promptEventJson("eval", cleanJs(raw)))
+                }
+            }
+            else -> runPromptEffects(effects, stateJson, index + 1)
         }
     }
 
-    /** Langkah 4b: verifikasi kirim beneran (v0.1.61) — pesan
-     *  di pesan Claude sendiri) tidak lagi cukup sebagai bukti.
-     *  dianggap terkirim hanya bila kolom chat sudah kosong DAN
-     *  (teks tampil sebagai pesan user ATAU Claude mulai menjawab
-     *  — tombol Stop ada). Poll 5x2 dtk (~10 dtk). Kolom masih berisi
-     *  teks sesudah 10 dtk -> gagal "pesan tidak terkirim (masih di
-     *  kolom chat)"; kolom kosong tapi tidak terverifikasi -> gagal
-     *  "pesan tidak terverifikasi terkirim". Status "sent" TIDAK
-     *  PERNAH ditulis sebelum verifikasi ini lolos.
-     *  v0.1.67 - SIDIK JARI HARUS BERTAMBAH (OPT-2): selain gerbang
-     *  di atas, jumlah kemunculan teks prompt di body ATAU jumlah
-     *  elemen user-turn HARUS lebih besar dari baseline yang
-     *  ditangkap runPromptSend SEBELUM klik — teks prompt yang
-     *  sudah ada di halaman (mis. frasa "continue last checkpoint"
-     */
-    private fun promptVerifySendJs(text: String, occBefore: Int, turnsBefore: Int): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorPromptVerifySend(text, occBefore.toLong(), turnsBefore.toLong()) }
-    }
-
-
-    private fun runPromptVerifySend(triesLeft: Int, occBefore: Int = 0, turnsBefore: Int = 0) {
-        val text = pendingPromptText ?: return
-        val js = promptVerifySendJs(text, occBefore, turnsBefore)
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan verifikasi kirim di Rust.
-            val decision = rustOr({ "" }) { RustBridge.nativeExecutorPromptVerifySendDecision(clean, triesLeft.toLong()) }
-            // Fase 7: keputusan verifikasi kirim di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchPromptVerifySend(decision, triesLeft.toLong()) }
-            applyPromptTransition(t, occBefore, turnsBefore)
-
-        }
-    }
     // ================= AKHIR PROMPT API =================
 
 
@@ -2613,385 +1981,233 @@ abstract class BrowserActivity : AppCompatActivity() {
         ttsDiagnoseCycles = 0
         ttsHandler.removeCallbacks(ttsWatchdogRunnable)
         ttsHandler.postDelayed(ttsWatchdogRunnable, 60000)
-        writeTtsStatus("running", "mencari halaman TTS AI Studio")
-        runTtsDiagnose(5)
+        // Fase 9: langkah TTS diputuskan Rust (effects::tts_next);
+        // Kotlin hanya menjalankan efek + memberi hasil kembali.
+        runTtsProgram(ttsInitialStateJson(), ttsEventJson("start"))
     }
 
-    /** Langkah 1 (v0.1.41): kenali halaman AI Studio.
-     *  (SPA lambat) -> retry terus sampai watchdog habis.
-     *  Balik "ta|run|dl|model|speaker|create|taLabels|btnLabels|path|hrs":
-     *  ta = kolom isian terlihat, speaker = ada dropdown
-     *  "Speaker 1" (editor dialog TTS), create = ada tombol
-     *  "Create new dialog" (halaman utama TTS), path =
-     *  location.pathname (bukti halaman /docs), hrs = tombol Run
-     *  settings TERLIHAT (bukti halaman Playground lama).
-     *  Keputusan: editor -> Style; ada Create -> klik itu;
-     *  selain itu -> v0.1.83 (A1/A2): alur model HANYA bila hrs=1
-     *  (Playground lama terbukti); bila di /docs atau di luar
-     *  halaman TTS -> navigasi pulang ke beranda lalu diagnose
-     *  ulang; bila di generate-speech tapi kartu belum ke-render
-     */
-    private fun ttsDiagnoseJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsDiagnose() }
+    // ================= PROGRAM TTS FASE 9 =================
+    // Protokol efek ada di rust/profile-core/src/effects.rs.
+    // State JSON dipegang Kotlin secara opak; tiap event membawa
+    // fakta live Kotlin (isi folder aistudio, verdict gate rekam,
+    // tenggat fallback, info tap, error blob) — bukan milik program.
+    // checkTtsWatchdog() diperiksa driver sebelum tiap langkah
+    // (cermin penjaga di kepala tiap runTts* lama).
+    private fun ttsInitialStateJson(): String {
+        val o = org.json.JSONObject()
+        o.put("step", "start")
+        o.put("phase", "")
+        o.put("tries", 5)
+        o.put("attempt", 1)
+        o.put("cycles", 0)
+        o.put("active_model", ttsActiveModel)
+        o.put("create_attempts", 0)
+        o.put("editor_found", false)
+        o.put("voice", pendingTtsVoice ?: "")
+        o.put("model", pendingTtsModel ?: "Gemini 3.8 Flash Lite TTS")
+        o.put("script", pendingTtsScript ?: "")
+        o.put("speaker", pendingTtsSpeaker ?: "Sadaltager")
+        o.put("suffix", dataDirectorySuffix)
+        o.put("probe", "")
+        o.put("picked", "")
+        o.put("focus", "")
+        o.put("files_before", org.json.JSONArray())
+        o.put("download_info", "")
+        o.put("download_candidates", "")
+        o.put("download_retried", false)
+        o.put("direct_record_started", false)
+        o.put("style_attempt", 0)
+        o.put("adapter_step", "")
+        o.put("adapter_attempts", 0)
+        o.put("tap_x", 0)
+        o.put("tap_y", 0)
+        return o.toString()
     }
 
+    private fun ttsEventJson(ev: String, r: String? = null, ok: Boolean? = null, closed: Boolean? = null): String {
+        val o = org.json.JSONObject()
+        o.put("ev", ev)
+        if (r != null) o.put("r", r)
+        if (ok != null) o.put("ok", ok)
+        if (closed != null) o.put("closed", closed)
+        val files = org.json.JSONArray()
+        try {
+            for (f in FileStore.listFiles(this, "aistudio")) {
+                val e = org.json.JSONObject()
+                e.put("n", f.name)
+                e.put("f", if (f.isFile) 1 else 0)
+                e.put("l", f.length())
+                files.put(e)
+            }
+        } catch (_: Exception) {
+        }
+        o.put("files_now", files)
+        o.put("fallback_active", ttsFallbackDeadlineMs > 0 && System.currentTimeMillis() < ttsFallbackDeadlineMs)
+        o.put("gate_verdict", ttsRecordGateVerdict)
+        o.put("gate_detail", ttsRecordGateDetail)
+        o.put("tap_info", ttsLastTapInfo)
+        o.put("blob_error", lastBlobError)
+        return o.toString()
+    }
 
-    
-
-    private fun runTtsDiagnose(triesLeft: Int) {
+    private fun runTtsProgram(stateJson: String, eventJson: String) {
         if (pendingTtsScript == null) return
         if (checkTtsWatchdog()) return
-        val js = ttsDiagnoseJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan diagnose TTS di Rust (JSON).
-            val (decision, taLabels, modelText, urlPath) = try {
-                val json = RustBridge.nativeExecutorTtsDiagnoseDecision(clean, triesLeft.toLong())
-                val obj = org.json.JSONObject(json)
-                val mt = obj.optString("modelText")
-                if (mt.isNotBlank()) ttsActiveModel = mt
-                listOf(obj.optString("decision"), obj.optString("taLabels"), mt, obj.optString("urlPath"))
-            } catch (_: Throwable) {
-                listOf("", "", "", "")
-            }
-            // Fase 7: keputusan diagnose TTS di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsDiagnose(decision, taLabels, modelText, urlPath, triesLeft.toLong(), ttsDiagnoseCycles.toLong()) }
-            applyTtsTransition(t)
-
+        val out = rustOr({ "" }) { RustBridge.nativeProgramTtsNext(stateJson, eventJson) ?: "" }
+        if (out.isEmpty()) {
+            failTts("program tts gagal (JNI tidak menjawab)")
+            return
+        }
+        try {
+            val obj = org.json.JSONObject(out)
+            val nextState = obj.optJSONObject("state")?.toString() ?: stateJson
+            val effects = obj.optJSONArray("effects") ?: org.json.JSONArray()
+            runTtsEffects(effects, nextState, 0)
+        } catch (_: Exception) {
+            failTts("program tts gagal (hasil tidak bisa dibaca)")
         }
     }
 
-    /** v0.1.41 - ALUR MODEL ASLI:
-     *  ini khusus Playground lama, bukan jalan buntu UI baru.
-     *  1) klik tombol Run settings (ikon slider, kanan atas) ->
-     *  2) klik kartu model aktif -> 3) tab Starred -> klik entri
-     *  model TTS -> 4) klik "Create new dialog" -> diagnose ulang.
-     *  Hamburger kiri ("Open navigation menu") TIDAK dipakai:
-     *  menunya tidak berisi entri TTS.
-     *  v0.1.83 (A1): HANYA dipanggil bila runTtsDiagnose sudah
-     *  membuktikan tombol Run settings TERLIHAT (hrs=1) — alur
-     */
-    private fun ttsModelFlowJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsModelFlow() }
-    }
-
-
-    private fun runTtsModelFlow() {
+    private fun runTtsEffects(effects: org.json.JSONArray, stateJson: String, index: Int) {
         if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        val js = ttsModelFlowJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 7: keputusan alur model di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsModelFlow(clean) }
-            if (!applyTtsTransition(t)) {
-                runTtsDumpInventory("tombol Run settings tidak ketemu")
-            }
+        if (index >= effects.length()) {
+            // Daftar habis tanpa efek async (jangan diam): timer.
+            runTtsProgram(stateJson, ttsEventJson("timer"))
+            return
         }
-    }
-
-    /** Langkah 2: klik kartu model aktif di panel Run settings.
-     *  teksnya mengandung nama/id itu.
-     *  Kartu berisi nama model (mis. "Gemini 4 Hydrogen") + id
-     *  (mis. "gemini-4-hydrogen") - klik elemen terdalam yang
-     */
-    private fun ttsPickModelCardJs(model: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsPickModelCard(model) }
-    }
-
-
-    private fun runTtsPickModelCard() {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        val js = ttsPickModelCardJs(ttsActiveModel)
-        webView.evaluateJavascript(js) { raw ->
-            val picked = cleanJs(raw)
-            // Fase 7: keputusan kartu model di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsPickModelCard(picked) }
-            if (!applyTtsTransition(t)) {
-                writeTtsStatus("running", "kartu model dibuka: $picked - memilih model TTS")
-                ttsHandler.postDelayed({ runTtsPickModelEntry() }, 2000)
+        val e = effects.optJSONObject(index)
+            ?: return runTtsEffects(effects, stateJson, index + 1)
+        when (e.optString("k")) {
+            "status" -> {
+                writeTtsStatus(e.optString("s"), e.optString("t"))
+                runTtsEffects(effects, stateJson, index + 1)
             }
-        }
-    }
-
-    /** Langkah 3: di Model selection, tab Starred dulu, lalu klik
-     *  entri model TTS (default "Gemini 3.8 Flash Lite TTS").
-     */
-    private fun ttsPickModelEntryJs(model: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsPickModelEntry(model) }
-    }
-
-
-    private fun runTtsPickModelEntry() {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        val want = pendingTtsModel ?: "Gemini 3.8 Flash Lite TTS"
-        val js = ttsPickModelEntryJs(want)
-        // Beri waktu tab Starred tampil sebelum klik entri.
-        ttsHandler.postDelayed({
-            webView.evaluateJavascript(js) { raw ->
-                val picked = cleanJs(raw)
-                // Fase 7: keputusan entri model di Rust (orchestrator).
-                val t = rustOr({ "" }) { RustBridge.nativeOrchTtsPickModelEntry(picked, want) }
-                if (!applyTtsTransition(t)) {
-                    writeTtsStatus("running", "model TTS dipilih: $picked - membuka dialog baru")
-                    ttsHandler.postDelayed({ runTtsCreateDialog() }, 2000)
+            "tap" -> {
+                ttsTapAt(e.optDouble("x").toFloat(), e.optDouble("y").toFloat())
+                runTtsEffects(effects, stateJson, index + 1)
+            }
+            "set" -> {
+                applyTtsSet(e.optString("f"), e.opt("v"))
+                runTtsEffects(effects, stateJson, index + 1)
+            }
+            "fail" -> failTts(e.optString("t"))
+            "done" -> {
+                // Cermin flag "tts_done" lama (applyOrchFlags dihapus Fase 9).
+                ttsRunning = false
+                pendingTtsScript = null
+                ttsFallbackDeadlineMs = 0
+                ttsHandler.removeCallbacks(ttsWatchdogRunnable)
+                writeTtsStatus(e.optString("s"), e.optString("t"))
+            }
+            "wait" -> ttsHandler.postDelayed({
+                runTtsProgram(stateJson, ttsEventJson("timer"))
+            }, e.optLong("ms"))
+            "eval" -> {
+                val js = e.optString("js")
+                val post = e.optString("post")
+                webView.evaluateJavascript(js) { raw ->
+                    if (pendingTtsScript == null) return@evaluateJavascript
+                    runTtsProgram(stateJson, ttsEventJson("eval", ttsPostEval(post, raw)))
                 }
             }
-        }, 1000)
+            "load_home" -> {
+                if (::webView.isInitialized) webView.loadUrl("https://aistudio.google.com/")
+                runTtsEffects(effects, stateJson, index + 1)
+            }
+            "direct_record" -> {
+                startDirectRecord(ttsDirectRecordFileName(), manual = false)
+                runTtsEffects(effects, stateJson, index + 1)
+            }
+            "close_sheet" -> {
+                closeSpeakerSheet { closed ->
+                    runTtsProgram(stateJson, ttsEventJson("sheet", closed = closed))
+                }
+            }
+            "type_ime" -> {
+                val ok = ttsTypeReal(e.optString("text"))
+                runTtsProgram(stateJson, ttsEventJson("typed", ok = ok))
+            }
+            "type_keys" -> {
+                ttsTypeKeys(e.optString("text"), e.optString("note")) {
+                    runTtsProgram(stateJson, ttsEventJson("typed", ok = true))
+                }
+            }
+            "type_live_ime" -> {
+                ttsTypeLiveIme(e.optString("text")) { ok ->
+                    runTtsProgram(stateJson, ttsEventJson("typed", ok = ok))
+                }
+            }
+            "dump" -> runTtsDump(e.optString("kind"), e.optString("arg"), e.optString("js"))
+            else -> runTtsEffects(effects, stateJson, index + 1)
+        }
     }
 
-    /** v0.1.87 - PINTU MASUK AUTO-OPEN DIALOG TTS SLOT 7.
-     *  Dipanggil saat diagnose bilang "model_flow" (editor belum
-     *  kebuka, kartu "Create new dialog" tidak ada, tombol Run
-     *  settings terbukti terlihat). HANYA slot 7 (suffix
-     *  "aistudio"); slot lain tetap alur model lama (klik JS di
-     *  runTtsModelFlow). Bila editor SUDAH kebuka, diagnose
-     *  mengembalikan "editor" dan fungsi ini tidak pernah dipanggil
-     *  — tidak ada tap apa pun di jalur itu. */
-    private fun runTtsAutoOpen() {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        if (dataDirectorySuffix != "aistudio") {
-            runTtsModelFlow()
-            return
+    // Cermin field Kotlin dari state program (dipakai watchdog +
+    // callback bridge + pembaca status lain).
+    private fun applyTtsSet(f: String, v: Any?) {
+        when (f) {
+            "active_model" -> if (v is String) ttsActiveModel = v
+            "editor_found" -> if (v is Boolean) ttsEditorFound = v
+            "create_attempts" -> if (v is Number) ttsCreateAttempts = v.toInt()
+            "cycles" -> if (v is Number) ttsDiagnoseCycles = v.toInt()
+            "style_attempt" -> if (v is Number) ttsStyleAttempt = v.toInt()
+            "download_retried" -> if (v is Boolean) ttsDownloadRetried = v
+            "download_info" -> if (v is String) ttsDownloadInfo = v
+            "download_candidates" -> if (v is String) ttsDownloadCandidates = v
+            "direct_record_started" -> if (v is Boolean) ttsDirectRecordStarted = v
+            "files_before" -> if (v is org.json.JSONArray) {
+                val s = mutableSetOf<String>()
+                for (i in 0 until v.length()) s.add(v.optString(i))
+                ttsFilesBefore = s
+            }
         }
-        runAdapterStep("aistudio", "auto_open", "panel", 0)
     }
 
-    /** v0.1.87 - AUTO-OPEN DIALOG TTS LEWAT TOMBOL KANAN ATAS.
-     *  Alur model lama (v0.1.41) klik tombol Run settings + kartu
-     *  model + entri model lewat JS .click() — klik sintetis itu
-     *  tidak membuka panel di UI baru, jadi alur mentok di "kartu
-     *  model tidak ketemu". Koreksi Sendy 7 Des: JANGAN hamburger
-     *  kiri atas; ketuk beneran tombol Run settings (ikon 3 garis
-     *  datar / tune, pojok kanan atas).
-     *  Fase B (OpenCLI): langkah-langkahnya dideklarasikan di
-     *  registry adapter Rust (`profile-core/src/adapter.rs`,
-     *  adapter "aistudio", perintah "auto_open") — koordinat,
-     *  jeda, probe, dan decide ada di sana; Kotlin di bawah ini
-     *  HANYA tap + Handler + probe. Koordinat TERVERIFIKASI LIVE
-     *  7 Des 21:01 (layar 1080x2460, piksel perangkat — langsung
-     *  ke ttsTapAt TANPA kali scale, berbeda dengan rect CSS dari
-     *  DOM): Run settings (1010,355), kartu model (690,595),
-     *  entri "Gemini 3.8 Flash Lite TTS" (400,1010), tutup panel
-     *  X (~1000,355). Kartu "Create new dialog" (340,1305) sudah
-     *  dipakai runTtsCreateDialog.
-     *  JEBAKAN: bila drawer kiri kebuka, tap (1010,355) kena scrim
-     *  dan CUMA nutup drawer — panel tidak kebuka. Karena itu tiap
-     *  tap DIVERIFIKASI lewat probe halaman (Rust, baca saja),
-     *  dan tap diulang maks 2x. Tiap langkah gagal sesudah
-     *  percobaan wajar -> ABORT lewat dump_inventory (failTts),
-     *  jangan tap buta lanjut. */
-
-    /** Fase B (OpenCLI) — pelaksana generik satu langkah adapter.
-     *  Definisi langkah (tap, jeda, probe, decide, langkah berikut)
-     *  dibaca dari registry Rust (`adapter.rs`); Kotlin HANYA tap +
-     *  Handler + probe. Format packed:
-     *  `kind|tapX|tapY|delayMs|probeId|decideId|nextStep|attemptsDelta`
-     *  (decideId dibaca Rust saat decide, Kotlin tidak memakainya).
-     *  Langkah "probe": tap -> jeda -> probe JS ->
-     *  `nativeAdapterDecide` -> `applyTtsTransition`. Langkah
-     *  "next": tap -> jeda -> langkah berikut (atau "create_dialog"
-     *  = keluar adapter ke alur lama). Langkah tidak dikenal /
-     *  native gagal -> abort dump_inventory, jangan tap buta. */
-    private fun runAdapterStep(adapterId: String, command: String, stepId: String, attempts: Int) {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        val def = rustOr({ null }) { RustBridge.nativeAdapterStep(adapterId, command, stepId) } ?: run {
-            runTtsDumpInventory("adapter $adapterId/$command langkah '$stepId' tidak dikenal")
-            return
+    // Pasca-proses hasil eval yang butuh webView.scale (cermin
+    // runTtsCreateDialog / runTtsDownload lama): "x|y|..." (CSS px)
+    // -> "cx|cy|...|valid" (piksel x scale). Selain itu = cleanJs.
+    private fun ttsPostEval(post: String, raw: String?): String {
+        val clean = cleanJs(raw)
+        return when (post) {
+            "scale_xy_label" -> {
+                val parts = clean.split("|")
+                val scale = webView.scale
+                val cx = (parts.getOrNull(0)?.toFloatOrNull() ?: 0f) * scale
+                val cy = (parts.getOrNull(1)?.toFloatOrNull() ?: 0f) * scale
+                val label = parts.getOrNull(2) ?: ""
+                val valid = if (parts.size >= 3 && parts[0] != "0") "1" else "0"
+                "${cx.toInt()}|${cy.toInt()}|$label|$valid"
+            }
+            "scale_xy_count_dump" -> {
+                val parts = clean.split("|")
+                val scale = webView.scale
+                val cx = (parts.getOrNull(0)?.toFloatOrNull() ?: 0f) * scale
+                val cy = (parts.getOrNull(1)?.toFloatOrNull() ?: 0f) * scale
+                val count = parts.getOrNull(2) ?: ""
+                val dump = parts.getOrNull(3) ?: ""
+                val valid = if (parts.size >= 3 && parts[0] != "0") "1" else "0"
+                "${cx.toInt()}|${cy.toInt()}|$count|$dump|$valid"
+            }
+            else -> clean
         }
-        val p = def.split("|")
-        val kind = p.getOrNull(0) ?: ""
-        val tapX = p.getOrNull(1)?.toFloatOrNull()
-        val tapY = p.getOrNull(2)?.toFloatOrNull()
-        val delay = p.getOrNull(3)?.toLongOrNull() ?: 1200L
-        val probeId = p.getOrNull(4) ?: ""
-        val nextStep = p.getOrNull(6) ?: ""
-        val attemptsDelta = p.getOrNull(7)?.toIntOrNull() ?: 0
-        if (tapX != null && tapY != null) ttsTapAt(tapX, tapY)
-        ttsHandler.postDelayed({
-            if (pendingTtsScript == null) return@postDelayed
-            if (checkTtsWatchdog()) return@postDelayed
+    }
+
+    // Dump diagnostik: eval JS dump lalu failTts dengan pesan bukti
+    // (cermin runTtsDump* lama). Dipakai efek "dump" program +
+    // watchdog (checkTtsWatchdog) yang menembak di luar rantai langkah.
+    private fun runTtsDump(kind: String, arg: String, js: String) {
+        webView.evaluateJavascript(js) { raw ->
+            val clean = cleanJs(raw)
             when (kind) {
-                "probe" -> {
-                    val js = when (probeId) {
-                        "panel" -> ttsAutoOpenPanelJs()
-                        "picker" -> ttsAutoOpenPickerJs()
-                        else -> ""
-                    }
-                    webView.evaluateJavascript(js) { raw ->
-                        val clean = cleanJs(raw)
-                        val t = rustOr({ "" }) { RustBridge.nativeAdapterDecide(adapterId, command, stepId, clean, (attempts + attemptsDelta).toLong()) }
-                        applyTtsTransition(t)
-                    }
+                "inventory" -> failTts("$arg. Inventaris halaman: $clean")
+                "menu" -> failTts("entri TTS / model '$arg' tidak ketemu di menu navigasi. Isi menu: $clean")
+                "buttons" -> failTts("tombol Style tidak ketemu di editor dialog setelah 10 dtk. Dump tombol: $clean")
+                "style" -> {
+                    val tap = if (ttsLastTapInfo.isNotEmpty()) " | $ttsLastTapInfo" else ""
+                    failTts("format suara tidak menempel di kotak Style setelah 4 percobaan (JS + ketik keyboard + tombol keyboard + tap beneran + IME hidup) - VO dibatalkan. Dump kolom: $clean$tap")
                 }
-                "next" -> when (nextStep) {
-                    "create_dialog" -> runTtsCreateDialog()
-                    "" -> runTtsDumpInventory("adapter $adapterId/$command langkah '$stepId' tanpa langkah berikut")
-                    else -> runAdapterStep(adapterId, command, nextStep, attempts)
-                }
-                else -> runTtsDumpInventory("adapter $adapterId/$command langkah '$stepId' jenis '$kind' tidak dikenal")
+                else -> failTts("dump TTS tidak dikenal: $kind")
             }
-        }, delay)
-    }
-
-    /** Probe v0.1.87: panel Run settings kebuka + id model aktif
-     *  ('closed' / 'open|<id>'). */
-    private fun ttsAutoOpenPanelJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsAutoOpenPanel() }
-    }
-
-    /** Probe v0.1.87: Model selection kebuka + tab Starred ('1'/'0'). */
-    private fun ttsAutoOpenPickerJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsAutoOpenPicker() }
-    }
-
-    /** Langkah B (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
-     *  "panel"): ketuk beneran tombol Run settings, lalu verifikasi
-     *  panel kebuka + baca model aktif. `tapsDone` = ketuk yang
-     *  sudah dilakukan sebelum panggilan ini (0 = pertama). */
-    private fun runTtsAutoOpenPanel(tapsDone: Int) {
-        runAdapterStep("aistudio", "auto_open", "panel", tapsDone)
-    }
-
-    /** Langkah C (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
-     *  "picker"): ketuk beneran kartu model di panel Run settings,
-     *  lalu verifikasi Model selection kebuka + tab Starred. */
-    private fun runTtsAutoOpenPicker() {
-        runAdapterStep("aistudio", "auto_open", "picker", 0)
-    }
-
-    /** Langkah D (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
-     *  "pick" -> "pick_verify"): ketuk beneran entri "Gemini 3.8
-     *  Flash Lite TTS" di tab Starred; sesudah ketuk, picker +
-     *  panel ketutup sendiri — verifikasi = buka lagi panel Run
-     *  settings lalu baca kartu modelnya (harus Flash Lite TTS). */
-    private fun runTtsAutoOpenPick() {
-        runAdapterStep("aistudio", "auto_open", "pick", 0)
-    }
-
-    /** Langkah E (v0.1.87, Fase B: adapter "aistudio"/"auto_open"/
-     *  "close"): tutup panel Run settings, lalu lanjut ke kartu
-     *  "Create new dialog" (langkah lama yang sudah terbukti: tap
-     *  beneran di rect live + verifikasi editor lewat diagnose ulang). */
-    private fun runTtsAutoOpenClose() {
-        runAdapterStep("aistudio", "auto_open", "close", 0)
-    }
-
-    /** Langkah 4 (v0.1.81): KETUK BENERAN kartu "Create new dialog",
-     *  runTtsDownload). Maks 3 ketuk; sesudah itu fail dengan dump.
-     *  lalu diagnose ulang (editor dialog harus muncul: ada
-     *  "Speaker 1" + kolom). Klik JS .click() TIDAK menavigasi kartu
-     *  ini (kelas yang sama dengan attach prompt v0.1.80 — tap ADB
-     *  manual 24 Nov membuktikan tap beneran yang membuka dialog).
-     *  JS hanya mengembalikan pusat rect elemen TERLIHAT (vis() gaya
-     *  Studio); Kotlin mengetuk via ttsTapAt yang sudah ada
-     *  (dispatchTouchEvent DOWN+UP 120 ms, kali webView.scale seperti
-     */
-    private fun ttsCreateDialogJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsCreateDialog() }
-    }
-
-
-    private fun runTtsCreateDialog() {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        ttsCreateAttempts++
-        if (ttsCreateAttempts > 3) {
-            runTtsDumpInventory("kartu 'Create new dialog' sudah diketuk 3x tapi dialog tidak terbuka")
-            return
-        }
-        val js = ttsCreateDialogJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            val parts = clean.split("|")
-            val scale = webView.scale
-            val cx = (parts[0].toFloatOrNull() ?: 0f) * scale
-            val cy = (parts[1].toFloatOrNull() ?: 0f) * scale
-            val label = parts.getOrNull(2) ?: ""
-            // Fase 7: keputusan kartu "Create new dialog" di Rust.
-            val valid = parts.size >= 3 && parts[0] != "0"
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsCreateDialog(valid, label, cx.toInt().toLong(), cy.toInt().toLong(), ttsCreateAttempts.toLong()) }
-            applyTtsTransition(t, tapX = cx, tapY = cy)
-
-        }
-    }
-
-    /** v0.1.41 - dump inventaris halaman ke status (diagnostik):
-     *  bukan tebakan.
-     *  semua elemen isian (tag + type + label + terlihat/tidak) +
-     *  semua tombol + URL. Dipakai saat kolom isian tetap tidak
-     *  ketemu, supaya perbaikan berikut pakai selektor sebenarnya,
-     */
-    private fun ttsDumpInventoryJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsDumpInventory() }
-    }
-
-
-    private fun runTtsDumpInventory(prefix: String) {
-        val js = ttsDumpInventoryJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            failTts("$prefix. Inventaris halaman: $clean")
-        }
-    }
-
-    private fun ttsDumpMenuJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsDumpMenu() }
-    }
-
-
-    private fun runTtsDumpMenu(want: String) {
-        val js = ttsDumpMenuJs()
-        webView.evaluateJavascript(js) { raw ->
-            val names = cleanJs(raw)
-            failTts("entri TTS / model '$want' tidak ketemu di menu navigasi. Isi menu: $names")
-        }
-    }
-
-    /** Langkah 5 (v0.1.41): isi STYLE suara (format Riko).
-     *  Klik tombol "Style" di editor -> isi kotak "Describe the
-     *  voice style" -> tutup lagi menunya -> lanjut ke Speaker.
-     *  Format Riko BUKAN nama voice - jangan dicari di daftar voice. */
-    /** Langkah 5b: isi STYLE (format suara Riko) — v0.1.46.
-     *  Pelajaran 20 Nov 15:21: klik Style SEKALI langsung gagal
-     *  ("tombol tidak ketemu") padahal screenshot membuktikan
-     *  tombolnya ADA — halaman masih loading/transisi, atau kontrol
-     *  di dialog baru bukan <button>. Karena itu kliknya DIULANG
-     *  (poll 10x1 dtk) + selektor diperluas (button -> role=button
-     *  -> elemen daun teks "Style"). */
-    private fun runTtsStyle() {
-        if (checkTtsWatchdog()) return
-        val voice = pendingTtsVoice ?: return runTtsSpeaker()
-        val probe = voice.take(11) // "Very bright" — penanda isi menempel
-        ttsStyleAttempt = 0
-        // v0.1.49: style mungkin SUDAH menempel (diisi manual / run
-        // sebelumnya) — tombol Style menampilkan formatnya, bukan
-        // kata "Style". Bila label sudah berisi probe, lewati isi.
-        webView.evaluateJavascript(ttsStyleButtonLabelJs(probe)) { raw ->
-            val label = cleanJs(raw)
-            // Fase 7: keputusan label Style di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleLabel(label, probe) }
-            applyTtsTransition(t, voice = voice, probe = probe, attempt = 1)
-
-        }
-    }
-
-    /** Tunggu tombol Style muncul (poll 10x1 dtk), lalu klik.
-     *  v0.1.50: nomor percobaan dialirkan (dulu hardcode 1 di
-     *  pemanggilan waitTtsStyleField — percobaan ulang selalu
-     *  dilaporkan sebagai percobaan 1). */
-    private fun waitTtsStyleButton(triesLeft: Int, voice: String, attempt: Int) {
-        val probe = voice.take(11) // "Very bright" — penanda isi menempel
-        webView.evaluateJavascript(ttsClickStyleJs(probe)) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 7: keputusan tombol Style di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleButton(clean, triesLeft.toLong()) }
-            applyTtsTransition(t, voice = voice, attempt = attempt)
-
         }
     }
 
@@ -3003,94 +2219,6 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  berisi probe. */
     private fun ttsClickStyleJs(probe: String): String {
         return rustOr({ "" }) { RustBridge.nativeExecutorTtsClickStyle(probe) }
-    }
-
-
-    /** JS: label tombol Style saat ini — teks tombolnya, atau '0'
-     *  bila tidak ketemu. Sesudah style menempel, labelnya adalah
-     *  teks style itu sendiri (bukan lagi kata "Style"). */
-    private fun ttsStyleButtonLabelJs(probe: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsStyleButtonLabel(probe) }
-    }
-
-
-    /** Gagal cari tombol Style: dump label tombol + path URL (bukti). */
-    private fun ttsDumpButtonsJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsDumpButtons() }
-    }
-
-
-    private fun runTtsDumpButtons() {
-        val js = ttsDumpButtonsJs()
-        webView.evaluateJavascript(js) { raw ->
-            val dump = cleanJs(raw)
-            failTts("tombol Style tidak ketemu di editor dialog setelah 10 dtk. Dump tombol: $dump")
-        }
-    }
-
-    /** JS baca isi kotak "Describe the voice style" ('' bila tak ada). */
-    private fun ttsStyleValueJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsStyleValue() }
-    }
-
-
-    /** Tunggu kolom Style muncul, isi, lalu VERIFIKASI baca-balik.
-     *  tidak sampai (dump v0.1.44: len=0 sesudah dua cara).
-     *  v0.1.44: percobaan 1 = isi lewat JS (ttsFillJs, kini dengan
-     *  InputEvent ber-data + setter dipaksa untuk voice); percobaan 2
-     *  = KETIK BENERAN lewat jalur IME (InputConnection.commitText)
-     *  — event input-nya trusted seperti ketikan pengguna.
-     *  v0.1.45: percobaan 3 = KETIK LEWAT TOMBOL KEYBOARD
-     *  (dispatchKeyEvent per karakter, tanpa IME) — commitText
-     */
-    private fun ttsStyleFieldFindJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsStyleFieldFind() }
-    }
-
-
-    private fun waitTtsStyleField(triesLeft: Int, voice: String, probe: String, attempt: Int) {
-        val findJs = ttsStyleFieldFindJs()
-        webView.evaluateJavascript(findJs) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 7: keputusan kolom Style di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleFieldFound(clean, triesLeft.toLong(), attempt.toLong()) }
-            if (parseOrchTransition(t).next == "attempt_fill") {
-                // attempt_fill: kolom ketemu — isi sesuai nomor percobaan.
-                if (attempt == 1) {
-                    webView.evaluateJavascript(ttsFillJs("voice", voice)) { raw2 ->
-                        val len = cleanJs(raw2).toIntOrNull() ?: 0
-                        // Fase 7: keputusan panjang isi di Rust.
-                        val t2 = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleFillLen(len.toLong(), attempt.toLong()) }
-                        applyTtsTransition(t2, voice = voice, probe = probe, attempt = attempt)
-                    }
-                } else if (attempt == 2) {
-                    // Percobaan 2: KLIK kolom (bukan cuma focus), lalu
-                    // ketik lewat IME. v0.1.46: focus() saja tidak
-                    // memindahkan fokus (active=BUTTON).
-                    webView.evaluateJavascript(ttsClickStyleFieldJs()) { rawFocus ->
-                        val focus = cleanJs(rawFocus)
-                        ttsHandler.postDelayed({
-                            val typed = ttsTypeReal(voice)
-                            writeTtsStatus("running", "mengetik format suara lewat keyboard (percobaan 2, fokus=$focus, commitText=$typed)")
-                            ttsHandler.postDelayed({ verifyTtsStyleClosed(voice, probe, attempt) }, 800)
-                        }, 400)
-                    }
-                } else if (attempt == 3) {
-                    // Percobaan 3: KLIK kolom, lalu ketik lewat KeyEvent.
-                    webView.evaluateJavascript(ttsClickStyleFieldJs()) { rawFocus ->
-                        val focus = cleanJs(rawFocus)
-                        ttsHandler.postDelayed({
-                            ttsTypeKeys(voice, ", fokus=$focus") { verifyTtsStyleClosed(voice, probe, attempt) }
-                        }, 400)
-                    }
-                } else {
-                    // Percobaan 4: tap beneran + IME hidup.
-                    ttsTypeLiveIme(voice) { verifyTtsStyleClosed(voice, probe, attempt) }
-                }
-            } else {
-                applyTtsTransition(t, voice = voice, probe = probe, attempt = attempt)
-            }
-        }
     }
 
 
@@ -3123,51 +2251,6 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  titik, strip). -1 = karakter tidak didukung, dilewati. */
     private fun keyCodeFor(ch: Char): Int {
         return rustOr({ 0 }) { RustBridge.nativeExecutorKeyCodeFor(ch.toString()) }
-    }
-
-
-    /** Verifikasi 1 (kotak, sebelum tutup) + verifikasi 2 (label
-     *  tombol yang tertutup) isi Style — v0.1.49. Pelajaran 20 Nov
-     *  17:07: sesudah style menempel, tombol Style BERGANTI label
-     *  jadi teks style, jadi buka-ulang + baca kotak gagal walau
-     *  nilainya menempel. Label tombol yang tertutup adalah bukti
-     *  yang terlihat di layar — tidak perlu buka menu lagi. */
-    private fun verifyTtsStyleClosed(voice: String, probe: String, attempt: Int) {
-        // Verifikasi 1: baca balik SEBELUM menu ditutup.
-        webView.evaluateJavascript(ttsStyleValueJs()) { raw3 ->
-            val v1 = cleanJs(raw3)
-            // Fase 7: keputusan verifikasi 1 di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleVerify1(v1, probe) }
-            if (parseOrchTransition(t).next == "continue") {
-                // Verifikasi 1 lolos — tutup menu (klik tombol Style —
-                // pencocokan sudah terima label ber-probe), lalu
-                // verifikasi 2 dari LABEL tombol yang tertutup.
-                webView.evaluateJavascript(ttsClickStyleJs(probe)) { _ ->
-                    ttsHandler.postDelayed({
-                        webView.evaluateJavascript(ttsStyleButtonLabelJs(probe)) { raw4 ->
-                            val label = cleanJs(raw4)
-                            // Fase 7: keputusan verifikasi 2 di Rust.
-                            val t2 = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleVerify2(label, probe, attempt.toLong()) }
-                            applyTtsTransition(t2, voice = voice, probe = probe, attempt = attempt)
-                        }
-                    }, 1000)
-                }
-            } else {
-                applyTtsTransition(t, voice = voice, probe = probe, attempt = attempt)
-            }
-        }
-    }
-
-
-    /** JS KLIK kolom Style (bukan cuma focus) + blok semua isinya —
-     *  v0.1.47. Pelajaran 20 Nov 15:43 (dump v0.1.46): focus()
-     *  programmatic TIDAK memindahkan fokus (active=BUTTON), jadi
-     *  commitText + KeyEvent tidak sampai. Klik beneran menaruh
-     *  karet di dalam kotak. Hasil: 'focus' (fokus nempel di kotak),
-     *  'nofocus' (kotak ketemu tapi fokus tidak pindah), '0' (kotak
-     *  tidak ketemu). */
-    private fun ttsClickStyleFieldJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsClickStyleField() }
     }
 
 
@@ -3270,80 +2353,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    /** v0.1.50: pastikan menu Style KEBUKA sebelum percobaan isi.
-     *  Bug Run 12 (v0.1.49): sesudah verifikasi #1 lolos, menu
-     *  ditutup oleh klik tutup; verifikasi #2 (label) gagal ->
-     *  retry langsung cari kolom di menu yang KETUTUP -> 10 dtk
-     *  tidak ketemu -> failed, padahal menunya tinggal dibuka
-     *  lagi. Kolom ada -> langsung onReady (tanpa klik, jangan
-     *  sampai klik malah menutup menu yang sudah kebuka); kolom
-     *  tidak ada -> klik tombol Style, tunggu 1000 ms, cek lagi;
-     *  masih tidak ada -> gagal jujur dengan nomor percobaan. */
-    private fun ensureStyleMenuOpen(voice: String, probe: String, attempt: Int, onReady: () -> Unit) {
-        webView.evaluateJavascript(ttsStyleFieldStateJs()) { raw ->
-            val state = cleanJs(raw)
-            // Fase 7: keputusan menu Style di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleMenuOpen(state, attempt.toLong()) }
-            if (parseOrchTransition(t).next == "continue") {
-                // Kolom ada — langsung onReady (tanpa klik, jangan
-                // sampai klik malah menutup menu yang sudah kebuka).
-                onReady()
-                return@evaluateJavascript
-            }
-            applyTtsTransition(t, voice = voice, probe = probe, attempt = attempt)
-            // menu_reopen: menu ketutup — klik tombol Style, tunggu
-            // 1000 ms, cek lagi; masih tidak ada -> gagal jujur.
-            webView.evaluateJavascript(ttsClickStyleJs(probe)) { _ ->
-                ttsHandler.postDelayed({
-                    webView.evaluateJavascript(ttsStyleFieldStateJs()) { raw2 ->
-                        val state2 = cleanJs(raw2)
-                        // Fase 7: keputusan cek ulang menu di Rust.
-                        val t2 = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleMenuRecheck(state2, attempt.toLong()) }
-                        if (!applyTtsTransition(t2, voice = voice, probe = probe, attempt = attempt)) {
-                            onReady()
-                        }
-                    }
-                }, 1000)
-            }
-        }
-    }
-
-
-    /** Isi Style gagal verifikasi: percobaan 1 -> ketik IME
-     *  (percobaan 2); percobaan 2 -> ketik KeyEvent (percobaan 3);
-     *  percobaan 3 -> tap beneran + IME hidup (percobaan 4);
-     *  percobaan 4 gagal -> dump bukti + gagal jujur.
-     *  v0.1.50: percobaan ulang lewat ensureStyleMenuOpen dulu
-     *  (menu bisa ketutup sesudah verifikasi #2). */
-    private fun retryTtsStyle(voice: String, probe: String, attempt: Int) {
-        // Fase 7: keputusan percobaan Style berikut di Rust
-        // (orchestrator): 1->2 ketik IME, 2->3 KeyEvent, 3->4 tap+IME,
-        // 4 gagal -> dump bukti.
-        val t = rustOr({ "" }) { RustBridge.nativeOrchTtsStyleRetry(attempt.toLong()) }
-        applyTtsTransition(t, voice = voice, probe = probe, attempt = attempt)
-    }
-
-
-    /** Gagal total isi Style: dump anatomi kolom + probe satu-tugas
-     *  eq=false berarti setter dicegat langsung.
-     *  ke detail gagal (bukti). Probe: set nilai 'PROBE123' via
-     *  setter lalu baca balik DALAM JS call yang sama — eq=true
-     *  berarti setter jalan dan nilai dihapus framework secara async;
-     */
-    private fun ttsDumpStyleJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsDumpStyle() }
-    }
-
-
-    private fun runTtsDumpStyle() {
-        val js = ttsDumpStyleJs()
-        webView.evaluateJavascript(js) { raw ->
-            val dump = cleanJs(raw)
-            val tap = if (ttsLastTapInfo.isNotEmpty()) " | $ttsLastTapInfo" else ""
-            failTts("format suara tidak menempel di kotak Style setelah 4 percobaan (JS + ketik keyboard + tombol keyboard + tap beneran + IME hidup) - VO dibatalkan. Dump kolom: $dump$tap")
-        }
-    }
-
     /** JS: klik tombol tutup sheet Speaker — v0.1.51. Sesudah pilih
      *  Sadaltager, sheet-nya TERTINGGAL kebuka (Gboard naik) dan
      *  eksekutor tidak pernah menutupnya — ditutup manual via X.
@@ -3355,22 +2364,6 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
 
-    /** JS: posisi tengah tombol unduh — v0.1.69.
-     *  Dulu (v0.1.51): <button> berlabel/teks PERSIS 'Download'/'Unduh',
-     *  ambil yang TERAKHIR di DOM. Tap 2x ke tombol itu tidak
-     *  menghasilkan file (trap nol aktivitas).
-     *  Kini: cocok juga aria-label yang MENGANDUNG 'download'/'unduh'
-     *  (mis. 'Download audio') + elemen [role="button"], dan utamakan
-     *  kandidat yang paling dekat dengan bar player — jarak vertikal
-     *  ke tombol putar/jeda, fallback ke <audio> bila tingginya > 0;
-     *  bila tidak ada jangkar, tetap ambil yang terakhir di DOM.
-     *  Hasil 'x|y|count|dump' — dump = label@x,y tiap kandidat
-     *  (maks 6, pisah ' ;; ') — atau '0|0' bila tidak ketemu. */
-    private fun ttsDownloadButtonRectJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsDownloadButtonRect() }
-    }
-
-
     /** Tutup sheet Speaker (best effort) lalu onDone(clicked) —
      *  v0.1.51. Gagal ketemu tombol tutup BUKAN gagal run: lanjut
      *  saja, naskah tetap bisa diisi dengan sheet kebuka. */
@@ -3378,225 +2371,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         webView.evaluateJavascript(ttsCloseSpeakerSheetJs()) { raw ->
             val clean = cleanJs(raw)
             onDone(clean == "1")
-        }
-    }
-
-    /** Langkah 6: pilih VOICE (nama) - klik dropdown "Speaker 1". */
-    private fun ttsSpeakerJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsSpeaker() }
-    }
-
-
-    private fun runTtsSpeaker() {
-        if (checkTtsWatchdog()) return
-        writeTtsStatus("running", "membuka pilihan Speaker")
-        val js = ttsSpeakerJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 7: keputusan dropdown Speaker di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsSpeaker(clean) }
-            if (!applyTtsTransition(t)) {
-                failTts("dropdown Speaker 1 tidak ketemu di editor dialog")
-            }
-        }
-    }
-
-    /** Langkah 6b: klik nama voice (default "Sadaltager", Favorites). */
-    private fun ttsPickSpeakerJs(name: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsPickSpeaker(name) }
-    }
-
-
-    private fun runTtsPickSpeaker() {
-        val want = pendingTtsSpeaker ?: "Sadaltager"
-        val js = ttsPickSpeakerJs(want)
-        webView.evaluateJavascript(js) { raw ->
-            val picked = cleanJs(raw)
-            // Fase 7: keputusan pilih voice di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsPickSpeaker(picked, want) }
-            if (!applyTtsTransition(t)) {
-                writeTtsStatus("running", "voice dipilih: $picked - menutup sheet Speaker lalu mengisi naskah")
-                closeSpeakerSheet { closed ->
-                    writeTtsStatus("running", "voice dipilih: $picked - sheet Speaker ${if (closed) "ditutup" else "tidak ketemu tombol tutupnya, lanjut"} - mengisi naskah")
-                    ttsHandler.postDelayed({ runTtsScript() }, 800)
-                }
-            }
-        }
-    }
-
-    /** JS isi satu kolom (voice = gaya suara, script = naskah):
-     *  cari textarea yang cocok, isi lewat insertText (fallback ke
-     *  native setter + event input untuk framework Angular/React).
-     *  v0.1.44: untuk voice, setter + event SELALU dijalankan walau
-     *  execCommand mengaku sukses (nilainya hilang), dan
-     *  event pertama adalah InputEvent ber-data (inputType
-     *  insertText, data = teks) — sebagian framework menghitung
-     *  nilai baru dari event.data, dan Event polos (data kosong)
-     *  bisa mengosongkan modelnya.
-     *  v0.1.47: untuk voice, ISI ULANG TERTUNDA — 300 ms sesudah isi
-     *  pertama, setTimeout mencari ULANG kotaknya (query segar) lalu
-     *  set nilai lagi via setter + event input. Pelajaran 20 Nov
-     *  15:43 (probe eq=true): setter jalan, framework menghapus
-     *  nilai sesudah JS call selesai — isi ulang sesudah tick reset
-     *  itu (atau pada elemen pengganti) bisa menempel. */
-    private fun ttsFillJs(role: String, text: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsFill(role, text) }
-    }
-
-
-    /** Langkah 4: isi naskah. */
-    private fun runTtsScript() {
-        if (checkTtsWatchdog()) return
-        val script = pendingTtsScript ?: return
-        writeTtsStatus("running", "mengisi naskah")
-        webView.evaluateJavascript(ttsFillJs("script", script)) { raw ->
-            val len = cleanJs(raw).toIntOrNull() ?: 0
-            // Fase 7: keputusan isi naskah di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsScript(len.toLong()) }
-            if (!applyTtsTransition(t)) {
-                failTts("kolom naskah tidak terisi")
-            }
-        }
-    }
-
-    /** Langkah 5: klik Run, catat isi folder aistudio sebelum generate. */
-    private fun ttsRunJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsRun() }
-    }
-
-
-    private fun runTtsRun() {
-        if (checkTtsWatchdog()) return
-        val js = ttsRunJs()
-        writeTtsStatus("running", "menekan Run")
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 7: tombol Run ditekan — catat isi folder aistudio
-            // SEBELUM transisi (dipakai cari file VO segar nanti).
-            if (clean == "1") {
-                ttsFilesBefore = try {
-                    FileStore.listFiles(this, "aistudio").map { it.name }.toSet()
-                } catch (_: Exception) {
-                    emptySet()
-                }
-            }
-            // Fase 7: keputusan tombol Run di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsRun(clean) }
-            applyTtsTransition(t)
-        }
-    }
-
-
-    /** Langkah 6: tunggu VO SELESAI digenerate (10 mnt) — v0.1.43.
-     *  siap diputar).
-     *  Pelajaran 20 Nov 14:13: picu lama (tombol Download ADA atau
-     *  <audio> ADA) menembak terlalu cepat — audio 1:25 baru selesai
-     *  ~2 mnt, tapi eksekutor sudah klik unduh di +30 dtk (tombol
-     *  dialog LAMA / belum siap) dan klik itu tidak memicu blob sama
-     *  sekali. Sekarang syaratnya KETAT: ada tombol Download DAN ada
-     *  <audio> dengan readyState 4 + duration > 0 (audio benar-benar
-     */
-    private fun ttsDoneJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorTtsDone() }
-    }
-
-
-    
-
-    private fun waitTtsDone(triesLeft: Int) {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        val js = ttsDoneJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan tunggu selesai di Rust.
-            val decision = rustOr({ "" }) { RustBridge.nativeExecutorWaitTtsDoneDecision(clean, triesLeft.toLong()) }
-            // Fase 7: keputusan tunggu selesai di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchTtsWaitDone(decision, triesLeft.toLong()) }
-            applyTtsTransition(t)
-
-        }
-    }
-
-    /** Langkah 7: TAP BENERAN tombol unduh (utamakan ikon di bar
-     *  player), lalu tunggu file VO — v0.1.51 + v0.1.69. JS .click()
-     *  pada tombol Download TIDAK PERNAH memicu blob — blob-debug.txt
-     *  NOL aktivitas sesudah klik (INJECT ada, TRAP data / core: req
-     *  tidak ada). Yang jalan adalah TAP BENERAN (tap jari di ikon
-     *  unduh player, dan tap+IME di kotak Style v0.1.48).
-     *  Jadi eksekutor kini: tutup sheet Speaker dulu (best effort,
-     *  supaya tap tidak jatuh ke sheet) -> baca rect tengah tombol
-     *  Download (v0.1.69: yang paling dekat bar player, bukan lagi
-     *  TERAKHIR di DOM) -> dispatchTouchEvent DOWN+UP di titik itu
-     *  (ttsTapAt, pola yang sama dengan tap kotak Style) -> tunggu
-     *  file. RISIKO JUJUR: tap sintetis dari dalam app mungkin
-     *  tetap tidak memicu handler yang sama dengan jari beneran —
-     *  bila gagal, bukti ada di blob-debug.txt + ttsDownloadInfo
-     *  + dump kandidat (ttsDownloadCandidates). */
-    private fun runTtsDownload() {
-        if (checkTtsWatchdog()) return
-        closeSpeakerSheet { _ ->
-            webView.evaluateJavascript(ttsDownloadButtonRectJs()) { raw ->
-                val clean = cleanJs(raw)
-                val parts = clean.split("|")
-                val scale = webView.scale
-                val cx = (parts[0].toFloatOrNull() ?: 0f) * scale
-                val cy = (parts[1].toFloatOrNull() ?: 0f) * scale
-                // v0.1.69: parts[3] = dump kandidat (label@x,y, pisah ' ;; ')
-                ttsDownloadCandidates = parts.getOrNull(3) ?: ""
-                val valid = parts.size >= 3 && parts[0] != "0"
-                val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
-                if (valid) {
-                    ttsDownloadInfo = "tombol unduh ditap beneran (1 dari ${parts[2]}, titik=${cx.toInt()}x${cy.toInt()})"
-                }
-                // Fase 7: keputusan tombol unduh di Rust (orchestrator).
-                val t = rustOr({ "" }) { RustBridge.nativeOrchTtsDownload(valid, count, cx.toInt().toLong(), cy.toInt().toLong()) }
-                applyTtsTransition(t, tapX = cx, tapY = cy)
-
-            }
-        }
-    }
-
-    private fun waitTtsFile(triesLeft: Int) {
-        if (pendingTtsScript == null) return
-        if (checkTtsWatchdog()) return
-        val now = try {
-            FileStore.listFiles(this, "aistudio")
-        } catch (_: Exception) {
-            emptyList()
-        }
-        // Fase 7: cari file VO segar di Rust (nama dari daftar file;
-        // hanya file beneran, bukan direktori — persis aslinya).
-        val filesNow = now.filter { it.isFile }
-        val beforeJson = org.json.JSONArray(ttsFilesBefore.toList()).toString()
-        val nowJson = org.json.JSONArray(filesNow.map { it.name }).toString()
-        val freshName = rustOr({ "" }) { RustBridge.nativeOrchTtsFreshFile(beforeJson, nowJson) }
-        val fresh = if (freshName.isEmpty()) null else filesNow.firstOrNull { it.name == freshName }
-        if (fresh != null) {
-            // Fase 7: gate file segar di Rust (v0.1.84: .webm HANYA
-            // dari rekam langsung + HANYA boleh "done" bila gate lolos).
-            val t = try {
-                RustBridge.nativeOrchTtsWaitFileGate(
-                    fresh.name, fresh.length(), fresh.name.endsWith(".webm", ignoreCase = true),
-                    ttsRecordGateVerdict, ttsRecordGateDetail, ttsStyleAttempt.toLong()
-                )
-            } catch (_: Throwable) {
-                ""
-            }
-            applyTtsTransition(t)
-        } else {
-            // Fase 7: cabang tunggu / rekam-ulang / tap-ulang / gagal
-            // di Rust (orchestrator).
-            val fallbackActive = ttsFallbackDeadlineMs > 0 && System.currentTimeMillis() < ttsFallbackDeadlineMs
-            val t = try {
-                RustBridge.nativeOrchTtsWaitFileNofresh(
-                    triesLeft.toLong(), fallbackActive, ttsDirectRecordStarted,
-                    ttsDownloadRetried, ttsDownloadInfo, ttsDownloadCandidates, lastBlobError
-                )
-            } catch (_: Throwable) {
-                ""
-            }
-            applyTtsTransition(t)
         }
     }
 
@@ -3873,10 +2647,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         studioUploadFileName = fileName
         studioRunning = false
         studioChooserServed = false
-        studioSelectFilesClicked = false
-        studioDashboardEmptyRetried = false
-        studioVideoId = null
-        studioChannelId = null
         writeStudioStatus("queued", "payload Studio diterima Space $dataDirectorySuffix")
         // dashboard/videos: mulai dari dasbor Studio; upload: pakai
         // halaman Studio yang sedang dibuka (tombol Create ada di
@@ -3893,38 +2663,164 @@ abstract class BrowserActivity : AppCompatActivity() {
 
     private fun maybeRunApiStudio() {
         if (!::webView.isInitialized) return
+        if (pendingStudioAction == null) return
+        if (studioRunning) return
+        studioRunning = true
+        // Fase 9: langkah Studio diputuskan Rust (effects::studio_next);
+        // Kotlin hanya menjalankan efek + memberi fakta live kembali.
+        runStudioProgram(studioInitialStateJson(), studioEventJson("start"))
+    }
+
+    // ================= PROGRAM STUDIO FASE 9 =================
+    // Protokol efek ada di rust/profile-core/src/effects.rs.
+    // State JSON dipegang Kotlin secara opak; tiap event membawa
+    // fakta live Kotlin (URL saat ini, webView.scale, flag chooser)
+    // — bukan milik program. Primitif generik yang dipertahankan
+    // (bukan badan langkah): studioVerifyLoop + studioClickThenVerify
+    // (klik -> tunggu -> verifikasi -> tap fallback) + studioTapAt.
+    private fun studioInitialStateJson(): String {
         val host = try {
             android.net.Uri.parse(currentUrl).host
         } catch (_: Exception) {
             null
+        } ?: ""
+        val o = org.json.JSONObject()
+        o.put("step", "start")
+        o.put("phase", "")
+        o.put("tries", 0)
+        o.put("action", pendingStudioAction ?: "")
+        o.put("title", pendingStudioTitle ?: "")
+        o.put("description", pendingStudioDescription ?: "")
+        o.put("schedule", pendingStudioSchedule ?: "now")
+        o.put("file_name", studioUploadFileName ?: "")
+        o.put("host", host)
+        o.put("url", currentUrl)
+        o.put("ui_lang", "en")
+        o.put("channel_id", "")
+        o.put("video_id", "")
+        o.put("empty_retried", false)
+        o.put("select_clicked", false)
+        o.put("tap_x", 0.0)
+        o.put("tap_y", 0.0)
+        o.put("next_step", "")
+        o.put("go_then", "")
+        o.put("data_json", "")
+        o.put("diag", "")
+        o.put("dump", "")
+        o.put("ev_kind", "")
+        o.put("ev_reason", "")
+        o.put("ev_probe", "")
+        o.put("ev_chooser", "")
+        o.put("date_part", "")
+        o.put("time_part", "")
+        o.put("date_text", "")
+        o.put("time12", "")
+        o.put("hm", "")
+        o.put("day", 0)
+        o.put("month", 0)
+        return o.toString()
+    }
+
+    private fun studioEventJson(ev: String, r: String? = null, ok: Boolean? = null, reason: String? = null): String {
+        val o = org.json.JSONObject()
+        o.put("ev", ev)
+        if (r != null) o.put("r", r)
+        if (ok != null) o.put("ok", ok)
+        if (reason != null) o.put("reason", reason)
+        o.put("url", currentUrl)
+        o.put("scale", webView.scale.toDouble())
+        o.put("chooser_served", studioChooserServed)
+        return o.toString()
+    }
+
+    private fun runStudioProgram(stateJson: String, eventJson: String) {
+        if (pendingStudioAction == null) return
+        val out = rustOr({ "" }) { RustBridge.nativeProgramStudioNext(stateJson, eventJson) ?: "" }
+        if (out.isEmpty()) {
+            failStudio("program studio gagal (JNI tidak menjawab)")
+            return
         }
-        // Fase 7: dispatch aksi Studio di Rust (studio_maybe_run).
-        val next = rustOr({ "" }) { RustBridge.nativeBridgeStudioMaybeRun(host, pendingStudioAction, studioRunning) }
-        when (next) {
-            "fail_not_studio" -> {
-                failStudio("bukan halaman YouTube Studio: $currentUrl (mungkin belum login di Space ini)")
-                return
+        try {
+            val obj = org.json.JSONObject(out)
+            val nextState = obj.optJSONObject("state")?.toString() ?: stateJson
+            val effects = obj.optJSONArray("effects") ?: org.json.JSONArray()
+            runStudioEffects(effects, nextState, 0)
+        } catch (_: Exception) {
+            failStudio("program studio gagal (hasil tidak bisa dibaca)")
+        }
+    }
+
+    private fun runStudioEffects(effects: org.json.JSONArray, stateJson: String, index: Int) {
+        if (pendingStudioAction == null) return
+        if (index >= effects.length()) {
+            // Daftar habis tanpa efek async (jangan diam): timer.
+            runStudioProgram(stateJson, studioEventJson("timer"))
+            return
+        }
+        val e = effects.optJSONObject(index)
+            ?: return runStudioEffects(effects, stateJson, index + 1)
+        when (e.optString("k")) {
+            "status" -> {
+                writeStudioStatus(e.optString("s"), e.optString("t"))
+                runStudioEffects(effects, stateJson, index + 1)
             }
-            "dashboard", "videos", "upload" -> {
-                studioRunning = true
-                writeStudioStatus("running", "memeriksa interstitial Studio")
-                runStudioDismissInterstitial({
-                    when (next) {
-                        "dashboard" -> {
-                            writeStudioStatus("running", "membaca dasbor channel")
-                            runStudioDashboard(2)
-                        }
-                        "videos" -> {
-                            writeStudioStatus("running", "membuka halaman Content")
-                            runStudioGoContent({ runStudioVideos(5) })
-                        }
-                        else -> {
-                            writeStudioStatus("running", "mencari tombol Create di Studio")
-                            runStudioUploadDiagnose(5)
-                        }
-                    }
-                })
+            "tap" -> {
+                studioTapAt(e.optDouble("x").toFloat(), e.optDouble("y").toFloat())
+                runStudioEffects(effects, stateJson, index + 1)
             }
+            "fail" -> failStudio(e.optString("t"))
+            "done" -> {
+                // Cermin flag "clear_studio" / "clear_studio_upload".
+                studioRunning = false
+                pendingStudioAction = null
+                if (e.optString("clear") == "studio_upload") {
+                    pendingStudioFile = null
+                    pendingStudioTitle = null
+                    pendingStudioDescription = null
+                    pendingStudioSchedule = null
+                    studioUploadFileName = null
+                }
+                val data = e.optString("data")
+                val dataObj = if (data.isNotEmpty()) {
+                    try { org.json.JSONObject(data) } catch (_: Exception) { null }
+                } else null
+                writeStudioStatus(e.optString("s"), e.optString("t"), dataObj)
+            }
+            "wait" -> studioHandler.postDelayed({
+                runStudioProgram(stateJson, studioEventJson("timer"))
+            }, e.optLong("ms"))
+            "eval" -> {
+                val js = e.optString("js")
+                webView.evaluateJavascript(js) { raw ->
+                    if (pendingStudioAction == null) return@evaluateJavascript
+                    runStudioProgram(stateJson, studioEventJson("eval", cleanJs(raw)))
+                }
+            }
+            "verify_loop" -> {
+                studioVerifyLoop(
+                    e.optString("js"),
+                    e.optInt("tries"),
+                    { runStudioProgram(stateJson, studioEventJson("verify", ok = true)) },
+                    { runStudioProgram(stateJson, studioEventJson("verify", ok = false)) },
+                    e.optLong("interval")
+                )
+            }
+            "click_verify" -> {
+                studioClickThenVerify(
+                    e.optString("js_click"),
+                    e.optString("js_rect"),
+                    e.optString("verify_js"),
+                    e.optBoolean("allow_tap"),
+                    { runStudioProgram(stateJson, studioEventJson("click_verify", ok = true)) },
+                    { reason -> runStudioProgram(stateJson, studioEventJson("click_verify", ok = false, reason = reason)) },
+                    e.optLong("interval")
+                )
+            }
+            "load_url" -> {
+                if (::webView.isInitialized) webView.loadUrl(e.optString("url"))
+                runStudioEffects(effects, stateJson, index + 1)
+            }
+            else -> runStudioEffects(effects, stateJson, index + 1)
         }
     }
 
@@ -3950,57 +2846,6 @@ abstract class BrowserActivity : AppCompatActivity() {
         }, 120)
     }
 
-    /** JS: cari tombol terlihat dari daftar label (aria-label persis
-     *  ATAU teks persis, tanpa peduli huruf besar-kecil — pola tiga
-     *  lapis v0.1.46). v0.1.66: pilih kandidat yang BENAR-BENAR
-     *  terlihat — offsetParent non-null saja tidak cukup (elemen di
-     *  drawer/menu tersembunyi atau di luar viewport tetap lolos,
-     *  jadi klik JS + tap beneran bisa mendarat di tombol yang tidak
-     *  pernah dilihat pengguna). Syarat terlihat: offsetParent
-     *  non-null DAN rect di dalam viewport (lebar/tinggi > 0, tidak
-     *  di luar layar) DAN computed style visibility/display DAN
-     *  opacity > 0. Bila ada beberapa kandidat, yang terlihat
-     *  didahulukan (urutan DOM di antara yang terlihat). Bila tidak
-     *  ada yang terlihat: "0|". Mode "click": klik dan balik
-     *  "1|label"; mode "rect": balik "x|y|label" titik tengah
-     *  (CSS px) — rect yang dipakai tap adalah rect elemen terlihat
-     *  yang sama. Tombol yang nonaktif dilewati (kliknya tidak
-     *  berbuat apa-apa). dialogScope=true mencari di dalam dialog
-     *  upload (ytcp-uploads-dialog) supaya tidak kena tombol halaman
-     *  di belakang modal. */
-    private fun studioButtonJs(mode: String, labelsJson: String, dialogScope: Boolean): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioButton(mode, labelsJson, dialogScope) }
-    }
-
-
-    /** JS: klik radio dari daftar label (teks baris mengandung label).
-     *  Cari [role=radio]/input[type=radio]/tp-yt-paper-radio-button
-     *  dulu, lalu baris label yang mengandung radio di dalamnya.
-     *  Balik "1|label" bila radio kini tercentang, "clicked|label"
-     *  bila diklik tapi status tidak bisa dibaca, "0|" bila tidak
-     *  ketemu. Dipakai audience + visibilitas (dialog upload). */
-    private fun studioRadioJs(labelsJson: String, dialogScope: Boolean): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioRadio(labelsJson, dialogScope) }
-    }
-
-
-    /** JS: isi kolom Studio dari peran (title/description/date/time).
-     *  Cari dari aria-label/placeholder (EN+ID), lalu isi: focus +
-     *  select-all + insertText, fallback setter + event input/change
-     *  (pola ttsFillJs). Balik "len|120 karakter pertama isi"
-     *  (baca-balik untuk verifikasi). */
-    private fun studioFillJs(role: String, text: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioFill(role, text) }
-    }
-
-
-    /** JS: dump kontrol terlihat (maks 15 tombol + 8 kolom isian)
-     *  untuk detail gagal — pola runTtsDumpButtons/runTtsDumpStyle. */
-    private fun studioDumpJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioDump() }
-    }
-
-
     /** Poll verifikasi keadaan (JS balik "1") — maks triesLeft kali,
      *  intervalMs sekali (default 1 dtk). Dipakai sesudah tiap klik
      *  (menu/dialog butuh waktu animasi; jangan tembak sekali lalu
@@ -4018,7 +2863,7 @@ abstract class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    /** Klik tombol dari daftar label lalu verifikasi keadaan berikut.
+    /** Klik tombol (JS klik/rect diberi pemanggil) lalu verifikasi keadaan berikut.
      *  Urutan: klik JS -> tunggu 1200 ms -> verifikasi (3x, interval
      *  verifyIntervalMs) -> bila gagal dan allowTap: baca rect tombol
      *  -> verifikasi sekali lagi SEBELUM tap (menu bisa kebuka lambat
@@ -4031,16 +2876,19 @@ abstract class BrowserActivity : AppCompatActivity() {
      *  yang terlihat) atau "noverify" (keadaan tidak berubah),
      *  diikuti hasil tiap langkah dalam kurung — dipakai detail
      *  gagal langkah Create. */
+    // Fase 9: primitif klik-lalu-verifikasi — JS tombol (klik/rect)
+    // DIBERI program (effects::studio_next), bukan dibangun dari
+    // label di sini; keputusan lanjut/gagal milik program.
     private fun studioClickThenVerify(
-        labelsJson: String,
+        jsClick: String,
+        jsRect: String,
         verifyJs: String,
-        dialogScope: Boolean,
         allowTap: Boolean,
         onOk: () -> Unit,
         onFail: (String) -> Unit,
         verifyIntervalMs: Long = 1000
     ) {
-        webView.evaluateJavascript(studioButtonJs("click", labelsJson, dialogScope)) { raw ->
+        webView.evaluateJavascript(jsClick) { raw ->
             val clicked = cleanJs(raw).split("|").getOrNull(0) == "1"
             if (!clicked) {
                 onFail("noclick (tombol tidak ketemu / tidak ada kandidat terlihat)")
@@ -4051,7 +2899,7 @@ abstract class BrowserActivity : AppCompatActivity() {
                     if (!allowTap) {
                         onFail("noverify (klik JS ok; menu=0 sesudah verifikasi 3x @${verifyIntervalMs}ms)")
                     } else {
-                        webView.evaluateJavascript(studioButtonJs("rect", labelsJson, dialogScope)) { raw3 ->
+                        webView.evaluateJavascript(jsRect) { raw3 ->
                             val rp = cleanJs(raw3).split("|")
                             val rx = rp.getOrNull(0)?.toFloatOrNull()
                             val ry = rp.getOrNull(1)?.toFloatOrNull()
@@ -4082,843 +2930,6 @@ abstract class BrowserActivity : AppCompatActivity() {
             }, 1200)
         }
     }
-
-    /** JS dasbor: urai ringkasan channel dari innerText. Bentuk teks
-     *  sudah dibuktikan snapshot live: "Your channel DInfokan",
-     *  "Current subscribers 68", "Summary Last 28 days Views 66.6K —
-     *  Watch time (hours) 324.2", seksi "Top content" (judul + views
-     *  per baris). Field yang tidak terurai = "" (bukan gagal) — teks
-     *  mentah tetap ada di snapshot /page. Balik '§'-delimited
-     *  (pola pageSnapshotJs): channel§subs§views28§watch28§top5
-     *  (top5 = judul^views, dipisah '~'). */
-    private fun studioDashboardJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioDashboard() }
-    }
-
-
-    /** JS siap-dasbor (v0.1.61): dasbor baru dianggap siap diurai
-     *  bila teks khasnya sudah ada ("Current subscribers" / "Channel
-     *  dashboard" + angka) — angka analitik dimuat belakangan, jadi
-     *  urai tanpa tunggu = semua field kosong. */
-    private fun studioDashboardReadyJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioDashboardReady() }
-    }
-
-
-    /** JS interstitial Studio (v0.1.62): halaman "Try out the YouTube
-     *  Studio app" muncul sesudah install — dasbor tidak tampil,
-     *  tombol Create tidak ada. Balik 'clean' (tidak ada interstitial),
-     *  'clicked' (elemen "CONTINUE TO STUDIO" diklik), atau 'notfound'
-     *  (teks interstitial ada tapi elemen kliknya tidak ketemu).
-     *  Elemen dicari di button/a/div/span/[role]/[onclick] — bukan
-     *  cuma <button> (diagnose menemukan daftar tombol KOSONG di
-     *  halaman ini, jadi elemennya bukan <button>). Cocok teks
-     *  persis (tanpa peduli huruf) dan pilih yang paling dalam,
-     *  supaya tidak kena wadah yang teksnya cuma mengandung label
-     *  itu. "GET THE APP" tidak pernah diklik (membuka Play Store). */
-    private fun studioInterstitialJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioInterstitial() }
-    }
-
-
-    /** JS dasbor muncul (v0.1.62): tombol Create ada ATAU teks khas
-     *  dasbor ada. Balik '1'/'0'. Dipakai poll sesudah klik
-     *  "CONTINUE TO STUDIO" — halaman interstitial tidak punya
-     *  keduanya, jadi '1' berarti interstitial sudah pergi. */
-    private fun studioDashboardAppearedJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioDashboardAppeared() }
-    }
-
-
-    /** Gagal jujur dengan bukti (v0.1.62): 300 karakter pertama teks
-     *  extra (v0.1.66) ditempel sesudah prefix bila tidak kosong.
-     *  halaman + dump kontrol — pola runStudioWaitDialog. Param
-     */
-    private fun studioEvidenceDiagJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioEvidenceDiag() }
-    }
-
-
-    private fun failStudioWithEvidence(prefix: String, extra: String = "") {
-        val diagJs = studioEvidenceDiagJs()
-        webView.evaluateJavascript(diagJs) { rawDiag ->
-            val diag = cleanJs(rawDiag).take(300)
-            webView.evaluateJavascript(studioDumpJs()) { rawDump ->
-                val dump = cleanJs(rawDump).take(300)
-                failStudio("$prefix${if (extra.isNotBlank()) " ($extra)" else ""} (teks halaman: $diag; $dump)")
-            }
-        }
-    }
-
-    /** JS probe tombol Create (v0.1.66): hitung kandidat berlabel
-     *  Create/Buat, berapa yang terlihat (syarat yang sama dengan
-     *  studioButtonJs), tag + rect + dalam-viewport kandidat
-     *  terpilih, dan apakah menu ("Upload videos") sudah kebuka.
-     *  Balik 'ditemukan|terlihat|tag|x,y,w,h|dalamViewport|menu'. */
-    private fun studioCreateProbeJs(labelsJson: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioCreateProbe(labelsJson) }
-    }
-
-
-    /** Gagal jujur langkah Create dengan bukti (v0.1.66): alasan +
-     *  jejak percobaan dari studioClickThenVerify (klik JS, hasil
-     *  verifikasi, rect tap), probe tombol Create (ditemukan /
-     *  terlihat / tag / rect / dalam-viewport / menu), 300 karakter
-     *  pertama teks halaman + dump kontrol — pola
-     *  failStudioWithEvidence. */
-    private fun failStudioCreateMenu(reason: String) {
-        val labels = org.json.JSONArray(listOf("create", "buat")).toString()
-        webView.evaluateJavascript(studioCreateProbeJs(labels)) { rawProbe ->
-            val p = cleanJs(rawProbe).split("|")
-            val probe = "Create: ditemukan=${p.getOrNull(0) ?: "?"} terlihat=${p.getOrNull(1) ?: "?"} tag=${p.getOrNull(2) ?: "?"} rect=${p.getOrNull(3) ?: "?"} dalamViewport=${p.getOrNull(4) ?: "?"} menu=${p.getOrNull(5) ?: "?"}"
-            failStudioWithEvidence("menu Create tidak kebuka sesudah klik tombol Create ($reason)", probe)
-        }
-    }
-
-    /** Singkirkan interstitial Studio sebelum alur apa pun (v0.1.62).
-     *  Tanpa interstitial -> onOk langsung. Sesudah klik
-     *  "CONTINUE TO STUDIO", poll ~10 dtk sampai dasbor muncul;
-     *  bila interstitial tetap ada, gagal jujur dengan bukti teks
-     *  halaman. Dipakai upload + dashboard + videos — ketiganya
-     *  mentok di langkah pertama bila interstitial muncul. */
-    private fun runStudioDismissInterstitial(onOk: () -> Unit) {
-        if (pendingStudioAction == null) return
-        webView.evaluateJavascript(studioInterstitialJs()) { raw ->
-            val res = cleanJs(raw)
-            when (res) {
-                "clean" -> onOk()
-                "notfound" -> failStudioWithEvidence("interstitial Studio tidak bisa disingkirkan — elemen 'CONTINUE TO STUDIO' tidak ketemu")
-                else -> studioVerifyLoop(studioDashboardAppearedJs(), 10, onOk, {
-                    failStudioWithEvidence("interstitial Studio masih ada sesudah klik 'CONTINUE TO STUDIO'")
-                })
-            }
-        }
-    }
-
-    /** Aksi dashboard: baca ringkasan channel dari dasbor Studio.
-     *  v0.1.61 - TUNGGU SIAP DULU: periksa teks khas dasbor sebelum
-     *  mengurai; bila hasil urai pertama KOSONG semua, ulangi sekali
-     *  sesudah ~10 dtk. Bila tetap kosong, status tetap "done"
-     *  (field kosong bukan gagal) TAPI detail menyatakan eksplisit
-     *  bacaannya kosong dan halaman mungkin belum lengkap — bukan
-     *  field kosong diam-diam. */
-    
-
-    private fun runStudioDashboard(triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        webView.evaluateJavascript(studioDashboardReadyJs()) { rawReady ->
-            val ready = cleanJs(rawReady) == "1"
-            // Fase 7: keputusan siap/tunggu di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioDashboardReady(ready, triesLeft.toLong()) }
-            if (parseOrchTransition(t).next == "continue") {
-                // continue: dasbor siap — baca + urai.
-                webView.evaluateJavascript(studioDashboardJs()) { raw ->
-                    val clean = cleanJs(raw)
-                    // Fase 4: urai dasbor di Rust (JSON data); null = field
-                    // < 5 / native gagal -> default aman.
-                    val dashJson = rustOr({ null }) { RustBridge.nativeExecutorParseStudioDashboard(clean) }
-                    if (dashJson != null) {
-                        val d = org.json.JSONObject(dashJson)
-                        val channel = d.optString("channel")
-                        val subs = d.optString("subscribers")
-                        val views = d.optString("views28d")
-                        val watch = d.optString("watchHours28d")
-                        val topArr = d.optJSONArray("topVideos") ?: org.json.JSONArray()
-                        // allEmpty dihitung di Kotlin (isBlank, bukan
-                        // isEmpty Rust) supaya field berisi spasi saja
-                        // tetap dihitung kosong seperti sebelumnya.
-                        val allEmpty = channel.isBlank() && subs.isBlank() &&
-                            views.isBlank() && watch.isBlank() && topArr.length() == 0
-                        val data = org.json.JSONObject().apply {
-                            put("channel", channel)
-                            put("subscribers", subs)
-                            put("views28d", views)
-                            put("watchHours28d", watch)
-                            put("topVideos", topArr)
-                        }
-                        // Fase 7: keputusan dasbor terurai di Rust.
-                        val t2 = try {
-                            RustBridge.nativeOrchStudioDashboardParsed(
-                                allEmpty, studioDashboardEmptyRetried, channel, subs, topArr.length().toLong()
-                            )
-                        } catch (_: Throwable) {
-                            ""
-                        }
-                        applyStudioTransition(t2, data = data)
-                    } else {
-                        // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
-                    }
-                }
-            } else {
-                applyStudioTransition(t)
-            }
-        }
-    }
-
-
-    /** Dasbor selesai dibaca tapi kosong: tetap "done" (field kosong
-     *  bukan gagal), detail menyatakan kosong secara eksplisit. */
-    private fun finishStudioDashboardEmpty(reason: String) {
-        studioRunning = false
-        pendingStudioAction = null
-        // Fase 8: data + detail dibangun Rust (browser_logic),
-        // ekspresi lama bila native gagal / null.
-        val data = rustOr<String?>({ null }) { RustBridge.nativeBrowserStudioDashboardEmptyDataJson() }
-            ?.let { try { org.json.JSONObject(it) } catch (_: Exception) { null } }
-            ?: org.json.JSONObject().apply {
-                put("channel", "")
-                put("subscribers", "")
-                put("views28d", "")
-                put("watchHours28d", "")
-                put("topVideos", org.json.JSONArray())
-            }
-        val detail = rustOr({ "dasbor dibaca KOSONG — $reason; halaman mungkin belum lengkap (channel: ?, subscriber: ?, 0 video teratas)" }) {
-            RustBridge.nativeBrowserStudioDashboardEmptyDetail(reason)
-                ?: "dasbor dibaca KOSONG — $reason; halaman mungkin belum lengkap (channel: ?, subscriber: ?, 0 video teratas)"
-        }
-        writeStudioStatus("done", detail, data)
-    }
-
-    /** Buka halaman Content (SPA — klik nav, bukan loadUrl penuh).
-     *  "Konten". Verifikasi: pathname mengandung /videos.
-     *  Jalur pertama: klik link a[href*="/videos"] (paling andal —
-     *  nav Studio pakai anchor). Jalur kedua: label nav "Content" /
-     */
-    private fun studioGoContentVerifyJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioGoContentVerify() }
-    }
-
-
-    private fun studioGoContentHrefJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioGoContentHref() }
-    }
-
-
-    private fun runStudioGoContent(onOk: () -> Unit) {
-        if (pendingStudioAction == null) return
-        if (currentUrl.contains("/videos")) {
-            onOk()
-            return
-        }
-        val hrefJs = studioGoContentHrefJs()
-        val verifyJs = studioGoContentVerifyJs()
-        webView.evaluateJavascript(hrefJs) { raw ->
-            val ok = cleanJs(raw) == "1"
-            // Fase 7: keputusan jalur Content di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioGoContentHref(ok) }
-            if (parseOrchTransition(t).next == "verify_loop") {
-                studioVerifyLoop(verifyJs, 5, onOk, {
-                    runStudioGoContentByLabel(onOk)
-                })
-            } else {
-                runStudioGoContentByLabel(onOk)
-            }
-        }
-    }
-
-
-    private fun runStudioGoContentByLabel(onOk: () -> Unit) {
-        val labels = org.json.JSONArray(listOf("content", "konten")).toString()
-        val verifyJs = studioGoContentVerifyJs()
-        studioClickThenVerify(labels, verifyJs, false, false, onOk, {
-            failStudio("menu Content tidak ketemu di dasbor Studio")
-        })
-    }
-
-    /** JS daftar Content: baris video dari link judul
-     *  a[href="/video/<id>/edit"] (maks 10, unik per id). Per baris:
-     *  judul^url-edit^visibilitas^tanggal^views (dipisah '~').
-     *  Visibilitas dari teks baris (Scheduled/Public/Private/
-     *  Unlisted + padanan ID). Tanggal dari pola "Nov 22, 2026"
-     *  atau "22 Nov 2026". Views = angka pertama sesudah tanggal
-     *  (kolom urutan: visibilitas, tanggal, views, komentar, suka). */
-    private fun studioVideosJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioVideos() }
-    }
-
-
-    /** Aksi videos: daftar 10 video pertama halaman Content. */
-    
-
-    private fun runStudioVideos(triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        webView.evaluateJavascript(studioVideosJs()) { raw ->
-            val clean = cleanJs(raw)
-            if (clean.isBlank()) {
-                // Fase 7: keputusan daftar kosong di Rust (orchestrator).
-                val t = rustOr({ "" }) { RustBridge.nativeOrchStudioVideosBlank(triesLeft.toLong()) }
-                applyStudioTransition(t)
-                return@evaluateJavascript
-            }
-            // Fase 4: urai daftar Content di Rust (JSON {"videos":[...]}).
-            val videosJson = rustOr({ null }) { RustBridge.nativeExecutorParseStudioVideos(clean) }
-            val arr = if (videosJson != null) {
-                org.json.JSONObject(videosJson).optJSONArray("videos") ?: org.json.JSONArray()
-            } else {
-                org.json.JSONArray()
-            }
-            val data = org.json.JSONObject().apply { put("videos", arr) }
-            // Fase 7: keputusan daftar terurai di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioVideosDone(arr.length().toLong()) }
-            applyStudioTransition(t, data = data)
-        }
-    }
-
-
-    /** Langkah 1 upload: diagnose halaman Studio. Gagal jujur bila
-     *  verifikasi akhir) + bahasa UI halaman (format tanggal).
-     *  belum login (halaman sign-in Google) atau tombol Create tidak
-     *  ketemu sesudah 5x2 dtk (bawa dump kontrol). Sambil jalan,
-     *  tangkap channel id dari URL dasbor (dipakai URL Content saat
-     */
-    private fun studioCreateMenuOpenJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioCreateMenuOpen() }
-    }
-
-
-    private fun studioUploadDiagnoseJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioUploadDiagnose() }
-    }
-
-
-    
-
-    /** Fase 7: buka menu Create (klik "Create" + verifikasi menu
-     *  kebuka) — diekstrak dari runStudioUploadDiagnose. */
-    private fun studioOpenCreateMenu() {
-        val labels = org.json.JSONArray(listOf("create", "buat")).toString()
-        val verifyJs = studioCreateMenuOpenJs()
-        // v0.1.66: verifikasi 3x @2 dtk (bukan 1 dtk) — menu bisa
-        // kebuka lambat sesudah klik JS; tap fallback baru jalan
-        // sesudah jendela itu, dan gagal membawa bukti probe.
-        studioClickThenVerify(labels, verifyJs, false, true, onOk = { runStudioClickUploadMenu() }, onFail = { reason ->
-            failStudioCreateMenu(reason)
-        }, verifyIntervalMs = 2000)
-    }
-
-    private fun runStudioUploadDiagnose(triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        val js = studioUploadDiagnoseJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan diagnose upload di Rust
-            // ("keputusan\nbahasa"); studioUiLang disetel sebelum
-            // percabangan seperti aslinya.
-            val (decision, lang) = try {
-                val packed = RustBridge.nativeExecutorStudioUploadDiagnoseDecision(clean, triesLeft.toLong())
-                val p = packed.split("\n", limit = 2)
-                val lg = p.getOrNull(1).orEmpty()
-                studioUiLang = lg
-                p.getOrNull(0).orEmpty() to lg
-            } catch (_: Throwable) {
-                "" to ""
-            }
-            // Fase 7: keputusan diagnose upload di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioUploadDiagnose(decision, triesLeft.toLong()) }
-            // Channel id dari URL — hanya bila lanjut buka menu Create
-            // (persis aslinya: ekstraksi sebelum tulis status).
-            if (parseOrchTransition(t).next == "open_create_menu") {
-                val chanId = rustOr({ Regex("/channel/(UC[A-Za-z0-9_-]+)").find(currentUrl)?.groupValues?.getOrNull(1) }) { RustBridge.nativeExecutorExtractStudioChannelId(currentUrl) }
-                if (chanId != null) studioChannelId = chanId
-            }
-            applyStudioTransition(t)
-        }
-    }
-
-
-    /** Langkah 2 upload: klik "Upload videos" di menu Create. Tanpa
-     *  Verifikasi: menu ketutup (item "Upload videos" hilang).
-     *  tap ulang (klik ganda membuka chooser 2x — file _inbox sudah
-     *  terpakai, chooser kedua jatuh ke pemilih file di layar).
-     */
-    private fun studioUploadMenuGoneJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioUploadMenuGone() }
-    }
-
-
-    private fun runStudioClickUploadMenu() {
-        if (pendingStudioAction == null) return
-        val labels = org.json.JSONArray(listOf("upload videos", "upload video", "unggah video")).toString()
-        val verifyJs = studioUploadMenuGoneJs()
-        studioClickThenVerify(labels, verifyJs, false, false, { runStudioWaitDialog(30) }, {
-            failStudio("menu 'Upload videos' tidak ketemu sesudah menu Create kebuka")
-        })
-    }
-
-    /** JS posisi tengah "Select files" (v0.1.63, diubah v0.1.64):
-     *  cari di dalam dialog upload (ytcp-uploads-dialog) di
-     *  button/a/div/span/[role="button"]/[role="link"]/[onclick] —
-     *  teks persis tanpa peduli huruf, elemen paling dalam (pola
-     *  interstitial v0.1.62 — kontrol Studio bukan selalu
-     *  <button>). Elemen di-scroll ke tengah viewport dulu, lalu
-     *  balik 'x|y' titik tengahnya (CSS px) atau '0' bila tidak
-     *  ketemu. v0.1.64: TIDAK lagi klik JS di sini — klik .click()
-     *  tidak memicu chooser (Chrome butuh gestur terpercaya);
-     *  pemanggil mengetuk rect ini beneran via studioTapAt
-     *  (pola ttsTapAt v0.1.48, dipakai Schedule/Publish v0.1.60). */
-    private fun studioSelectFilesJs(labelsJson: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioSelectFiles(labelsJson) }
-    }
-
-
-    /** Tap beneran "Select files" di dialog upload (v0.1.63,
-     *  diubah v0.1.64): picu onShowFileChooser yang menyodorkan
-     *  file _inbox pending. v0.1.64: klik JS .click() TIDAK memicu
-     *  chooser (Chrome butuh gestur terpercaya — preseden tombol
-     *  Download TTS v0.1.51), jadi tombol diketuk beneran:
-     *  baca rect dari studioSelectFilesJs lalu dispatchTouchEvent
-     *  di titik tengahnya via studioTapAt (CSS px x webView.scale,
-     *  pola ttsTapAt v0.1.48 — TANPA koordinat mati, rect dibaca
-     *  live dari DOM tiap tap). Sesudah tap, tunggu 2 dtk lalu
-     *  lanjutkan poll tunggu dialog (chooser dipanggil async oleh
-     *  Chromium). Tombol tidak ketemu -> gagal jujur dengan bukti
-     *  teks halaman. */
-    private fun runStudioClickSelectFiles(triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        val labels = org.json.JSONArray(listOf("select files", "pilih file")).toString()
-        webView.evaluateJavascript(studioSelectFilesJs(labels)) { raw ->
-            val clean = cleanJs(raw)
-            val parts = clean.split("|")
-            val rx = parts.getOrNull(0)?.toFloatOrNull()
-            val ry = parts.getOrNull(1)?.toFloatOrNull()
-            val scale = webView.scale
-            val valid = clean != "0" && clean.isNotBlank() && rx != null && ry != null
-            // Fase 7: keputusan tap "Select files" di Rust (orchestrator).
-            val t = try {
-                RustBridge.nativeOrchStudioSelectFiles(
-                    valid, ((rx ?: 0f) * scale).toInt().toLong(), ((ry ?: 0f) * scale).toInt().toLong()
-                )
-            } catch (_: Throwable) {
-                ""
-            }
-            applyStudioTransition(t, tries = triesLeft, tapX = (rx ?: 0f) * scale, tapY = (ry ?: 0f) * scale)
-        }
-    }
-
-
-    /** Langkah 3 upload (v0.1.61, diubah v0.1.63): tunggu dialog
-     *  chooser tidak pernah tersaji, gagal jujur dengan bukti.
-     *  upload kebuka + file benar tersaji ke chooser (flag
-     *  studioChooserServed dari cabang onShowFileChooser). Dialog
-     *  diterima bila ada kolom judul ATAU heading "Upload videos" /
-     *  "Unggah video" di dalam dialog; nama file yang dipilih dicek
-     *  kemunculannya di teks halaman DAN di nilai kolom isian
-     *  (judul terisi nama file sesudah dipilih — nilai input tidak
-     *  masuk innerText). Poll 30x1 dtk. Bila dialog tidak kebuka,
-     *  detail gagal membawa bukti: 300 karakter pertama teks
-     *  halaman + label tombol + ada/tidaknya dialog, file-input,
-     *  dan flag chooser — supaya penyebabnya bisa dibaca tanpa
-     *  menebak. v0.1.63: dialog kebuka TANPA flag chooser BUKAN
-     *  lagi gagal langsung — klik menu "Upload videos" membuka
-     *  dialog TANPA memicu chooser, jadi eksekutor mengetuk "Select
-     *  files" sendiri (sekali saja per run) buat memicunya; berlaku
-     *  sama untuk dialog yang baru dibuka run ini maupun dialog
-     *  sisa sesi sebelumnya (keduanya dipulihkan dengan cara yang
-     *  sama, tanpa dibedakan). v0.1.64: tap-nya tap beneran
-     *  (dispatchTouchEvent di rect tombol, pola studioTapAt) —
-     *  klik JS .click() tidak memicu chooser. Sesudah tap, poll
-     *  sampai nama file
-     *  muncul; bila anggaran habis dan chooser sudah tersaji, tetap
-     *  lanjut isi judul — nama file bisa tidak tampil sebagai teks
-     *  dan isi judul punya verifikasi baca-balik sendiri. Bila
-     */
-    private fun studioWaitDialogDiagJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioWaitDialogDiag() }
-    }
-
-
-    private fun studioWaitDialogJs(fileName: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioWaitDialog(fileName) }
-    }
-
-
-    
-
-    private fun runStudioWaitDialog(triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        val fileName = studioUploadFileName
-        val js = studioWaitDialogJs(fileName ?: "")
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan tunggu dialog di Rust (flag chooser
-            // + klik Select files + sisa anggaran).
-            val decision = try {
-                RustBridge.nativeExecutorStudioWaitDialogDecision(
-                    clean, studioChooserServed, studioSelectFilesClicked, triesLeft.toLong()
-                )
-            } catch (_: Throwable) {
-                ""
-            }
-            // Fase 7: keputusan tunggu dialog di Rust (orchestrator).
-            val fileSeen = clean.split("|").getOrNull(1) == "1"
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioWaitDialog(decision, fileSeen, studioChooserServed, triesLeft.toLong()) }
-            applyStudioTransition(t)
-
-        }
-    }
-
-    /** Langkah 4 upload: isi kolom judul (wajib). Kolom sudah terisi
-     *  nama file — select-all + insertText menggantinya. Verifikasi
-     *  baca-balik: isi HARUS diawali judul (bila menempel di belakang
-     *  nama file, gagal — jangan kirim judul salah). */
-    private fun runStudioFillTitle() {
-        val title = pendingStudioTitle ?: return
-        webView.evaluateJavascript(studioFillJs("title", title)) { raw ->
-            val parts = cleanJs(raw).split("|")
-            val len = parts.getOrNull(0)?.toIntOrNull() ?: 0
-            val head = parts.getOrNull(1) ?: ""
-            // Fase 7: verifikasi baca-balik judul di Rust (orchestrator).
-            val t = try {
-                RustBridge.nativeOrchStudioFillTitle(
-                    len > 0 && head.startsWith(title), !pendingStudioDescription.isNullOrBlank(), head.take(60)
-                )
-            } catch (_: Throwable) {
-                ""
-            }
-            applyStudioTransition(t)
-        }
-    }
-
-
-    /** Langkah 5 upload: isi kolom deskripsi (opsional — dilewati
-     *  bila kosong). Verifikasi baca-balik: isi diawali 40 karakter
-     *  pertama deskripsi. */
-    private fun runStudioFillDescription() {
-        val desc = pendingStudioDescription ?: return
-        webView.evaluateJavascript(studioFillJs("description", desc)) { raw ->
-            val parts = cleanJs(raw).split("|")
-            val len = parts.getOrNull(0)?.toIntOrNull() ?: 0
-            val head = parts.getOrNull(1) ?: ""
-            // Fase 7: verifikasi baca-balik deskripsi di Rust.
-            val t = try {
-                RustBridge.nativeOrchStudioFillDescription(
-                    len > 0 && head.startsWith(desc.take(40)), head.take(60)
-                )
-            } catch (_: Throwable) {
-                ""
-            }
-            applyStudioTransition(t)
-        }
-    }
-
-
-    /** Langkah 6 upload: audience "No, it's not made for kids"
-     *  (wajib — tanpa ini tombol Next tidak aktif). */
-    private fun runStudioPickAudience() {
-        if (pendingStudioAction == null) return
-        val labels = org.json.JSONArray(listOf("no, it's not made for kids", "tidak, video ini tidak dibuat untuk anak-anak")).toString()
-        webView.evaluateJavascript(studioRadioJs(labels, true)) { raw ->
-            val parts = cleanJs(raw).split("|")
-            // Fase 7: keputusan radio audience di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioPickAudience(parts.getOrNull(0) ?: "") }
-            applyStudioTransition(t)
-        }
-    }
-
-
-    /** Langkah 7 upload: tunggu pemrosesan video selesai (maks 30
-     *  supaya angka % tidak ketukar statistik dasbor di belakang.
-     *  menit: 180x10 dtk). Status progres ditulis tiap 1 menit.
-     *  Teks dibaca dari dialog upload saja (bukan seluruh halaman)
-     */
-    private fun studioProcessingJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioProcessing() }
-    }
-
-
-    
-
-    private fun waitStudioProcessing(triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        val js = studioProcessingJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan tunggu pemrosesan di Rust
-            // ("keputusan\npersen").
-            val (decision, pct) = try {
-                val packed = RustBridge.nativeExecutorStudioProcessingDecision(clean, triesLeft.toLong())
-                val p = packed.split("\n", limit = 2)
-                p.getOrNull(0).orEmpty() to p.getOrNull(1).orEmpty()
-            } catch (_: Throwable) {
-                "" to ""
-            }
-            // Fase 7: keputusan tunggu pemrosesan di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioProcessing(decision, pct, triesLeft.toLong()) }
-            applyStudioTransition(t)
-
-        }
-    }
-
-    /** Langkah 8 upload: klik Next masuk ke langkah berikut.
-     *  sampai aktif (maks 3 menit untuk checks, 30 dtk lainnya).
-     *  Verifikasi pakai isi KHAS langkah tujuan (daftar langkah di
-     *  sidebar menampilkan semua nama langkah, jadi nama langkah
-     *  saja bukan bukti): elements = tombol "Add an end screen" /
-     *  "Add cards"; checks = teks copyright / "No issues found";
-     *  visibility = radio/button "Schedule". Tombol Next yang
-     *  nonaktif (langkah Checks menunggu pemeriksaan) ditunggu
-     */
-    private fun studioNextVerifyJs(step: String): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioNextVerify(step) }
-    }
-
-
-    private fun runStudioNext(step: String) {
-        if (pendingStudioAction == null) return
-        val verifyJs = studioNextVerifyJs(step)
-        val maxWait = if (step == "checks") 90 else 15
-        waitStudioNextEnabled(step, verifyJs, maxWait)
-    }
-
-    private fun studioNextEnabledJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioNextEnabled() }
-    }
-
-
-    
-
-    private fun waitStudioNextEnabled(step: String, verifyJs: String, triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        val js = studioNextEnabledJs()
-        webView.evaluateJavascript(js) { raw ->
-            val clean = cleanJs(raw)
-            // Fase 4: keputusan tombol Next di Rust.
-            val decision = rustOr({ "" }) { RustBridge.nativeExecutorStudioNextEnabledDecision(clean, triesLeft.toLong()) }
-            // Fase 7: keputusan tombol Next di Rust (orchestrator).
-            val t = rustOr({ "" }) { RustBridge.nativeOrchStudioNextEnabled(decision, step, triesLeft.toLong()) }
-            applyStudioTransition(t, verifyJs = verifyJs)
-
-        }
-    }
-
-    /** Langkah 9 upload: pilih visibilitas. "now" = radio Public,
-     *  lalu tombol Publish. Jadwal = radio Schedule, lalu isi
-     *  tanggal + jam. */
-    private fun runStudioVisibility() {
-        if (pendingStudioAction == null) return
-        val schedule = pendingStudioSchedule ?: "now"
-        if (schedule == "now") {
-            writeStudioStatus("running", "memilih visibilitas Public")
-            val labels = org.json.JSONArray(listOf("public", "publik")).toString()
-            webView.evaluateJavascript(studioRadioJs(labels, true)) { raw ->
-                val parts = cleanJs(raw).split("|")
-                // Fase 7: keputusan radio visibilitas di Rust.
-                val t = rustOr({ "" }) { RustBridge.nativeOrchStudioVisibility(parts.getOrNull(0) ?: "", false) }
-                applyStudioTransition(t)
-            }
-        } else {
-            writeStudioStatus("running", "memilih jadwal tayang")
-            val labels = org.json.JSONArray(listOf("schedule", "jadwalkan")).toString()
-            webView.evaluateJavascript(studioRadioJs(labels, true)) { raw ->
-                val parts = cleanJs(raw).split("|")
-                // Fase 7: keputusan radio visibilitas di Rust.
-                val t = rustOr({ "" }) { RustBridge.nativeOrchStudioVisibility(parts.getOrNull(0) ?: "", true) }
-                applyStudioTransition(t)
-            }
-        }
-    }
-
-
-    /** Langkah 10 upload (hanya bila terjadwal): isi tanggal + jam
-     *  tayang. Format tanggal mengikuti bahasa UI akun (EN MM/DD/YYYY,
-     *  ID DD/MM/YYYY — dicek runStudioUploadDiagnose). Verifikasi
-     *  baca-balik longgar: nilai berisi nomor hari + nomor bulan
-     *  (atau nama bulan EN/ID). Jam EN dicoba dulu 24-jam, lalu
-     *  12-jam ("2:30 PM") bila tidak menempel. */
-    
-
-    
-
-    
-
-    private fun runStudioFillSchedule() {
-        val schedule = pendingStudioSchedule ?: return
-        // Fase 4: urai jadwal di Rust ("ok|tanggal|jam" / "err|pesan").
-        val (datePart, timePart) = try {
-            val packed = RustBridge.nativeExecutorParseSchedule(schedule)
-            val p = packed.split("|", limit = 3)
-            if (p.getOrNull(0) == "err") {
-                failStudio(p.getOrNull(1) ?: "format jadwal tidak valid: $schedule")
-                return
-            }
-            p.getOrNull(1).orEmpty() to p.getOrNull(2).orEmpty()
-        } catch (_: Throwable) {
-            null ?: return
-        }
-        val dp = datePart.split("-")
-        val dateText = try {
-            RustBridge.nativeExecutorScheduleDateText(datePart, studioUiLang)
-        } catch (_: Throwable) {
-            if (studioUiLang == "id") {
-                "${dp[2]}/${dp[1]}/${dp[0]}"
-            } else {
-                "${dp[1]}/${dp[2]}/${dp[0]}"
-            }
-        }
-        writeStudioStatus("running", "mengisi tanggal + jam tayang ($schedule)")
-        webView.evaluateJavascript(studioFillJs("date", dateText)) { raw ->
-            val filled = cleanJs(raw).split("|")
-            val dateVal = filled.getOrNull(1) ?: ""
-            val day = dp[2].toIntOrNull() ?: 0
-            val month = dp[1].toIntOrNull() ?: 0
-            // Fase 4: verifikasi baca-balik tanggal di Rust.
-            val dateOk = rustOr({ false }) { RustBridge.nativeExecutorScheduleDateOk(dateVal, day.toLong(), month.toLong(), dateText) }
-            // Fase 7: verifikasi tanggal di Rust (orchestrator).
-            val t = try {
-                RustBridge.nativeOrchStudioScheduleDate(
-                    (filled.getOrNull(0)?.toIntOrNull() ?: 0) > 0 && dateOk, dateVal
-                )
-            } catch (_: Throwable) {
-                ""
-            }
-            if (parseOrchTransition(t).next == "continue") {
-                // continue: tanggal menempel — isi jam.
-                webView.evaluateJavascript(studioFillJs("time", timePart)) { raw2 ->
-                    val filled2 = cleanJs(raw2).split("|")
-                    val timeVal = filled2.getOrNull(1) ?: ""
-                    // Fase 7: verifikasi jam di Rust (orchestrator).
-                    val t2 = rustOr({ "" }) { RustBridge.nativeOrchStudioScheduleTime(timeVal, timePart, studioUiLang) }
-                    if (parseOrchTransition(t2).next == "time12") {
-                        // time12: jam 24-jam tidak menempel + bahasa EN —
-                        // coba format 12-jam.
-                        // Fase 4: jam 24-jam -> 12-jam di Rust; null (jam
-                        // tidak bisa diurai / terlalu pendek) -> default aman.
-                        val time12pair = try {
-                            val t12 = RustBridge.nativeExecutorScheduleTime12h(timePart)
-                            if (t12 != null) t12 to t12.substringBefore(" ") else "" to ""
-                        } catch (_: Throwable) {
-                            "" to ""
-                        }
-                        val time12 = time12pair.first
-                        val hm = time12pair.second
-                        webView.evaluateJavascript(studioFillJs("time", time12)) { raw3 ->
-                            val filled3 = cleanJs(raw3).split("|")
-                            val timeVal3 = filled3.getOrNull(1) ?: ""
-                            // Fase 7: verifikasi jam 12-jam di Rust.
-                            val t3 = rustOr({ "" }) { RustBridge.nativeOrchStudioScheduleTime12(timeVal3, time12, hm) }
-                            applyStudioTransition(t3)
-                        }
-                    } else {
-                        applyStudioTransition(t2)
-                    }
-                }
-            } else {
-                applyStudioTransition(t)
-            }
-        }
-    }
-
-
-    /** Langkah terakhir upload: klik Schedule (terjadwal) atau Publish
-     *  video muncul di daftar (klik saja bukan bukti).
-     *  (now). Satu-satunya langkah yang memakai tap beneran sebagai
-     *  fallback (tombol satu-kali; dialog ketutup sesudah klik).
-     *  Verifikasi: dialog upload ketutup (kolom judul hilang). Baru
-     *  sesudah itu verifikasi isi Content — status "done" HANYA bila
-     */
-    private fun studioClickPublishVerifyJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioClickPublishVerify() }
-    }
-
-
-    private fun runStudioClickPublish() {
-        if (pendingStudioAction == null) return
-        val scheduled = (pendingStudioSchedule ?: "now") != "now"
-        // Fase 8: label + teks status diputuskan Rust (browser_logic),
-        // ekspresi lama bila native gagal / null.
-        val legacyLabels = org.json.JSONArray(
-            if (scheduled) listOf("schedule", "jadwalkan") else listOf("publish", "publikasikan")
-        ).toString()
-        val legacyRunning = if (scheduled) "menjadwalkan video" else "menerbitkan video"
-        val labels = rustOr({ legacyLabels }) { RustBridge.nativeBrowserStudioPublishLabels(scheduled) ?: legacyLabels }
-        val verifyJs = studioClickPublishVerifyJs()
-        writeStudioStatus("running", rustOr({ legacyRunning }) { RustBridge.nativeBrowserStudioPublishRunningText(scheduled) ?: legacyRunning })
-        studioClickThenVerify(labels, verifyJs, true, true, {
-            writeStudioStatus("running", "video terkirim — memverifikasi di daftar Content")
-            runStudioVerifyUpload(6)
-        }, {
-            failStudio("tombol ${if (scheduled) "Schedule" else "Publish"} tidak menyelesaikan upload")
-        })
-    }
-
-    /** Verifikasi akhir upload: video HARUS muncul di daftar Content
-     *  (cocok judul persis). Buka halaman Content lewat URL langsung
-     *  (channel id dari diagnose) atau klik nav bila id tidak ketahuan. */
-    private fun runStudioVerifyUpload(triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        val title = pendingStudioTitle ?: return
-        val contentUrl = studioChannelId?.let { "https://studio.youtube.com/channel/$it/videos" }
-        // Fase 7: rute verifikasi di Rust (orchestrator): lewat URL
-        // langsung (channel id ketahuan), klik nav (tidak ketahuan),
-        // atau langsung cek.
-        val t = try {
-            RustBridge.nativeOrchStudioVerifyUploadRoute(
-                contentUrl != null, contentUrl != null && currentUrl == contentUrl,
-                currentUrl.contains("/videos")
-            )
-        } catch (_: Throwable) {
-            ""
-        }
-        applyStudioTransition(t, title = title, tries = triesLeft, contentUrl = contentUrl)
-    }
-
-
-    private fun studioVerifyUploadCheckJs(): String {
-        return rustOr({ "" }) { RustBridge.nativeExecutorStudioVerifyUploadCheck() }
-    }
-
-
-    private fun runStudioVerifyUploadCheck(title: String, triesLeft: Int) {
-        if (pendingStudioAction == null) return
-        // Fase 7: keputusan halaman Content di Rust (orchestrator).
-        val tPage = rustOr({ "" }) { RustBridge.nativeOrchStudioVerifyCheckPage(currentUrl.contains("/videos"), triesLeft.toLong()) }
-        if (parseOrchTransition(tPage).next == "continue") {
-            // continue: sudah di halaman Content — cari video.
-            val js = studioVerifyUploadCheckJs()
-            webView.evaluateJavascript(js) { raw ->
-                val clean = cleanJs(raw)
-                // Fase 4: cari video di daftar Content di Rust (cocok
-                // judul persis, tanpa peduli huruf besar-kecil).
-                val foundId = try {
-                    RustBridge.nativeExecutorFindVideoId(clean, title)
-                } catch (_: Throwable) {
-                    var id: String? = null
-                    if (clean.isNotBlank()) {
-                        for (row in clean.split("~")) {
-                            val p = row.split("^")
-                            if (p.size == 2 && p[0].equals(title, ignoreCase = true)) {
-                                id = p[1]
-                                break
-                            }
-                        }
-                    }
-                    id
-                }
-                val scheduled = (pendingStudioSchedule ?: "now") != "now"
-                val data = if (foundId != null) {
-                    org.json.JSONObject().apply {
-                        put("title", title)
-                        put("videoId", foundId)
-                        put("videoUrl", "https://www.youtube.com/watch?v=$foundId")
-                        put("visibility", if (scheduled) "scheduled" else "public")
-                        if (scheduled) put("scheduledAt", pendingStudioSchedule)
-                    }
-                } else null
-                // Fase 7: keputusan verifikasi video di Rust.
-                val t = try {
-                    RustBridge.nativeOrchStudioVerifyUploadCheck(
-                        foundId != null, triesLeft.toLong(), scheduled, title
-                    )
-                } catch (_: Throwable) {
-                    ""
-                }
-                applyStudioTransition(t, data = data)
-            }
-        } else {
-            applyStudioTransition(tPage, title = title, tries = triesLeft)
-        }
-    }
-
 
     // ================= AKHIR STUDIO API =================
 
