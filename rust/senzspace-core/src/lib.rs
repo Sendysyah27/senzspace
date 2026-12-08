@@ -1463,7 +1463,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiValidateFreeze(
 
 // ---------- ApiServer: balasan + GET ----------
 
-/// JNI: `RustBridge.nativeApiOpenResponse(name, slot, visible, overlay)` — packed.
+/// JNI: `RustBridge.nativeApiOpenResponse(name, slot, visible, overlay, background)` — packed.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiOpenResponse(
     mut env: JNIEnv,
@@ -1472,6 +1472,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiOpenResponse(
     slot: jint,
     visible: jboolean,
     overlay: jboolean,
+    background: jboolean,
 ) -> jstring {
     let Some(name) = get_string(&mut env, &name) else {
         return std::ptr::null_mut();
@@ -1483,11 +1484,12 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiOpenResponse(
             slot,
             visible != 0,
             overlay != 0,
+            background != 0,
         )),
     )
 }
 
-/// JNI: `RustBridge.nativeApiNavigateResponse(name, slot, url, visible, overlay)` — packed.
+/// JNI: `RustBridge.nativeApiNavigateResponse(name, slot, url, visible, overlay, background)` — packed.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiNavigateResponse(
     mut env: JNIEnv,
@@ -1497,6 +1499,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiNavigateResponse(
     url: JString,
     visible: jboolean,
     overlay: jboolean,
+    background: jboolean,
 ) -> jstring {
     let (Some(name), Some(url)) = (get_string(&mut env, &name), get_string(&mut env, &url)) else {
         return std::ptr::null_mut();
@@ -1509,11 +1512,12 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiNavigateResponse(
             &url,
             visible != 0,
             overlay != 0,
+            background != 0,
         )),
     )
 }
 
-/// JNI: `RustBridge.nativeApiQueuedResponse(name, slot, visible, overlay, filesJson)` —
+/// JNI: `RustBridge.nativeApiQueuedResponse(name, slot, visible, overlay, filesJson, background)` —
 /// packed 202. filesJson: JSON array string atau null (rute /tts).
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedResponse(
@@ -1524,6 +1528,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedResponse(
     visible: jboolean,
     overlay: jboolean,
     files_json: JString,
+    background: jboolean,
 ) -> jstring {
     let Some(name) = get_string(&mut env, &name) else {
         return std::ptr::null_mut();
@@ -1538,11 +1543,12 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedResponse(
             visible != 0,
             overlay != 0,
             files.as_deref(),
+            background != 0,
         )),
     )
 }
 
-/// JNI: `RustBridge.nativeApiTtsRecordResponse(slot, file, visible, overlay)` — packed 202.
+/// JNI: `RustBridge.nativeApiTtsRecordResponse(slot, file, visible, overlay, background)` — packed 202.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiTtsRecordResponse(
     mut env: JNIEnv,
@@ -1551,6 +1557,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiTtsRecordResponse(
     file: JString,
     visible: jboolean,
     overlay: jboolean,
+    background: jboolean,
 ) -> jstring {
     let Some(file) = get_string(&mut env, &file) else {
         return std::ptr::null_mut();
@@ -1562,11 +1569,12 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiTtsRecordResponse(
             &file,
             visible != 0,
             overlay != 0,
+            background != 0,
         )),
     )
 }
 
-/// JNI: `RustBridge.nativeApiStudioResponse(name, slot, action, visible, overlay)` — packed 202.
+/// JNI: `RustBridge.nativeApiStudioResponse(name, slot, action, visible, overlay, background)` — packed 202.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStudioResponse(
     mut env: JNIEnv,
@@ -1576,6 +1584,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStudioResponse(
     action: JString,
     visible: jboolean,
     overlay: jboolean,
+    background: jboolean,
 ) -> jstring {
     let (Some(name), Some(action)) = (get_string(&mut env, &name), get_string(&mut env, &action))
     else {
@@ -1589,6 +1598,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiStudioResponse(
             &action,
             visible != 0,
             overlay != 0,
+            background != 0,
         )),
     )
 }
@@ -1925,6 +1935,38 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiWatchPickupShouldFa
         return 0;
     };
     api_routes::watch_pickup_should_fail(&status, updated, queued_at) as jboolean
+}
+
+/// JNI: `RustBridge.nativeApiSpaceColdReason()` — alasan Space mati
+/// untuk tugas `visible:false` (v0.1.88).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiSpaceColdReason(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    new_jstring(&mut env, api_routes::space_cold_reason())
+}
+
+/// JNI: `RustBridge.nativeApiWatchPickupReasonBg()` — alasan
+/// gagal-jujur watchPickup jalur background (v0.1.88).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiWatchPickupReasonBg(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    new_jstring(&mut env, api_routes::watch_pickup_reason_bg())
+}
+
+/// JNI: `RustBridge.nativeApiSpaceIsWarm(processAlive, lastAliveMs, nowMs)` (v0.1.88).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiSpaceIsWarm(
+    _env: JNIEnv,
+    _class: JClass,
+    process_alive: jboolean,
+    last_alive_ms: jlong,
+    now_ms: jlong,
+) -> jboolean {
+    api_routes::space_is_warm(process_alive != 0, last_alive_ms, now_ms) as jboolean
 }
 
 /// JNI: `RustBridge.nativeApiLogLine(nowMs, method, path, status, remotePort)`.
@@ -5949,7 +5991,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiShedFallbackJson(
 }
 
 /// JNI: `RustBridge.nativeApiQueuedFallbackJson(name, slot, visible,
-/// overlay, keyRecording, visibleNote, extraInner)`.
+/// overlay, keyRecording, visibleNote, extraInner, background)`.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedFallbackJson(
     mut env: JNIEnv,
@@ -5961,6 +6003,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedFallbackJson(
     key_recording: jboolean,
     visible_note: JString,
     extra_inner: JString,
+    background: jboolean,
 ) -> jstring {
     let (Some(name), Some(visible_note), Some(extra_inner)) = (
         get_string(&mut env, &name),
@@ -5979,12 +6022,13 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiQueuedFallbackJson(
             key_recording != 0,
             &visible_note,
             &extra_inner,
+            background != 0,
         ),
     )
 }
 
 /// JNI: `RustBridge.nativeApiLaunchFallbackJson(name, slot, visible,
-/// overlay, key, url, hiddenNote)`.
+/// overlay, key, url, hiddenNote, background)`.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiLaunchFallbackJson(
     mut env: JNIEnv,
@@ -5996,6 +6040,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiLaunchFallbackJson(
     key: JString,
     url: JString,
     hidden_note: JString,
+    background: jboolean,
 ) -> jstring {
     let (Some(name), Some(key), Some(url), Some(hidden_note)) = (
         get_string(&mut env, &name),
@@ -6015,6 +6060,7 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeApiLaunchFallbackJson(
             &key,
             &url,
             &hidden_note,
+            background != 0,
         ),
     )
 }

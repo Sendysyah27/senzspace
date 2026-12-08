@@ -122,6 +122,8 @@ pub fn shed_fallback_json(state: &str, slot: i64) -> String {
 /// tambahan (tanpa kurung kurawal luar) atau "" bila tidak ada.
 /// Urutan kunci persis Kotlin: kunci-utama, slot, extra..., visible,
 /// via?, status, note?.
+/// v0.1.88: `background` -> visible:false + note background
+/// (`api_routes::BG_NOTE`), TANPA needs_tap; `visible_note` diabaikan.
 pub fn queued_fallback_json(
     name: &str,
     slot: i64,
@@ -130,6 +132,7 @@ pub fn queued_fallback_json(
     key_recording: bool,
     visible_note: &str,
     extra_inner: &str,
+    background: bool,
 ) -> String {
     let mut s = String::from("{");
     if key_recording {
@@ -144,6 +147,16 @@ pub fn queued_fallback_json(
     if !extra_inner.is_empty() {
         s.push(',');
         s.push_str(extra_inner);
+    }
+    if background {
+        s.push_str(",\"visible\":false");
+        s.push_str(",\"status\":\"queued\"");
+        s.push_str(&format!(
+            ",\"note\":{}",
+            serde_json::to_string(crate::api_routes::BG_NOTE).unwrap()
+        ));
+        s.push('}');
+        return s;
     }
     // Persis Kotlin: cabang visible||overlay menulis visible TRUE
     // hardcode (juga saat overlay-only), cabang tersembunyi FALSE.
@@ -176,6 +189,9 @@ pub fn queued_fallback_json(
 /// Kotlin (bila respons packed Rust null). `url` kosong = tidak ada.
 /// Urutan kunci persis Kotlin: kunci-utama, slot, url?, visible,
 /// via? / needs_tap + note.
+/// v0.1.88: `background` -> visible:false + note background
+/// (`BG_NOTE_OPEN` bila key "opened", `BG_NOTE` bila "navigated"),
+/// TANPA needs_tap.
 pub fn launch_fallback_json(
     name: &str,
     slot: i64,
@@ -184,6 +200,7 @@ pub fn launch_fallback_json(
     key: &str,
     url: &str,
     hidden_note: &str,
+    background: bool,
 ) -> String {
     let mut s = String::from("{");
     s.push_str(&format!(
@@ -197,6 +214,20 @@ pub fn launch_fallback_json(
             ",\"url\":{}",
             serde_json::to_string(url).unwrap()
         ));
+    }
+    if background {
+        s.push_str(",\"visible\":false");
+        let note = if key == "opened" {
+            crate::api_routes::BG_NOTE_OPEN
+        } else {
+            crate::api_routes::BG_NOTE
+        };
+        s.push_str(&format!(
+            ",\"note\":{}",
+            serde_json::to_string(note).unwrap()
+        ));
+        s.push('}');
+        return s;
     }
     // Persis Kotlin: cabang visible||overlay menulis visible TRUE
     // hardcode (juga saat overlay-only), cabang tersembunyi FALSE.
@@ -438,34 +469,48 @@ mod tests {
     fn queued_fallback_json_varian() {
         // Terlihat + extra + note.
         assert_eq!(
-            queued_fallback_json("tugas-x", 2, true, false, false, "catatan", r#""files":["a"]"#),
+            queued_fallback_json("tugas-x", 2, true, false, false, "catatan", r#""files":["a"]"#, false),
             r#"{"queued":"tugas-x","slot":2,"files":["a"],"visible":true,"status":"queued","note":"catatan"}"#
         );
         // Kunci recording, overlay menyala tapi tidak terlihat:
         // Kotlin menulis visible TRUE hardcode di cabang ini.
         assert_eq!(
-            queued_fallback_json("tugas-y", 5, false, true, true, "", ""),
+            queued_fallback_json("tugas-y", 5, false, true, true, "", "", false),
             r#"{"recording":true,"slot":5,"visible":true,"via":"overlay","status":"queued"}"#
         );
         // Tersembunyi: needs_tap + note tetap.
-        let j = queued_fallback_json("tugas-z", 1, false, false, false, "", "");
+        let j = queued_fallback_json("tugas-z", 1, false, false, false, "", "", false);
         assert!(j.starts_with(r#"{"queued":"tugas-z","slot":1,"visible":false,"needs_tap":true,"status":"queued","note":"Tugas sedang berjalan di background"#));
+        // Background (v0.1.88): visible:false + note background, tanpa needs_tap.
+        assert_eq!(
+            queued_fallback_json("tugas-b", 2, false, false, false, "", r#""files":["a"]"#, true),
+            r#"{"queued":"tugas-b","slot":2,"files":["a"],"visible":false,"status":"queued","note":"Tugas berjalan di background — layar tidak diambil"}"#
+        );
     }
 
     #[test]
     fn launch_fallback_json_varian() {
         assert_eq!(
-            launch_fallback_json("S1", 1, true, false, "opened", "https://x", ""),
+            launch_fallback_json("S1", 1, true, false, "opened", "https://x", "", false),
             r#"{"opened":"S1","slot":1,"url":"https://x","visible":true}"#
         );
         assert_eq!(
-            launch_fallback_json("S2", 2, false, true, "navigated", "", ""),
+            launch_fallback_json("S2", 2, false, true, "navigated", "", "", false),
             r#"{"navigated":"S2","slot":2,"visible":true,"via":"overlay"}"#
         );
-        let j = launch_fallback_json("S3", 3, false, false, "opened", "", "ketuk notifikasi");
+        let j = launch_fallback_json("S3", 3, false, false, "opened", "", "ketuk notifikasi", false);
         assert_eq!(
             j,
             r#"{"opened":"S3","slot":3,"visible":false,"needs_tap":true,"note":"ketuk notifikasi"}"#
+        );
+        // Background (v0.1.88): note beda untuk opened vs navigated.
+        assert_eq!(
+            launch_fallback_json("S4", 4, false, false, "opened", "", "", true),
+            r#"{"opened":"S4","slot":4,"visible":false,"note":"Space sudah hangat — tetap di background, layar tidak diambil"}"#
+        );
+        assert_eq!(
+            launch_fallback_json("S5", 5, false, false, "navigated", "https://x", "", true),
+            r#"{"navigated":"S5","slot":5,"url":"https://x","visible":false,"note":"Tugas berjalan di background — layar tidak diambil"}"#
         );
     }
 

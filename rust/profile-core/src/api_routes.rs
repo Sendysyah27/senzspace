@@ -182,6 +182,10 @@ pub fn error_envelope(http_status: i32, message: &str) -> String {
             "BAD_REQUEST",
             "Periksa isi body JSON (slot, file, url) lalu kirim ulang.",
         ),
+        409 => (
+            "SPACE_COLD",
+            "Panaskan Space sekali (visible:true atau buka manual), lalu kirim ulang.",
+        ),
         500 => (
             "INTERNAL",
             "Coba lagi; bila tetap gagal, periksa log API di app.",
@@ -546,12 +550,16 @@ pub fn validate_open(body: &str, registry_json: &str) -> String {
         None => return fail_envelope(404, &format!("no Space on slot {}", slot)),
     };
     let _ = entry;
+    let visible = match visible_value(&req) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
     let split_with = if has_key(&req, "splitWith") {
         Value::from(opt_int(&req, "splitWith", -1))
     } else {
         Value::Null
     };
-    json!({"ok": true, "slot": slot, "clearData": opt_bool(&req, "clearData", false), "splitWith": split_with}).to_string()
+    json!({"ok": true, "slot": slot, "clearData": opt_bool(&req, "clearData", false), "splitWith": split_with, "visible": visible}).to_string()
 }
 
 /// POST /guard: {action, slot}. Keadaan target dihitung Kotlin
@@ -687,6 +695,10 @@ pub fn validate_prompt(body: &str, registry_json: &str, root: &Path) -> String {
     if find_entry(registry_json, slot).is_none() {
         return fail_envelope(404, &format!("no Space on slot {}", slot));
     }
+    let visible = match visible_value(&req) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
     let text = opt_string(&req, "text");
     if crate::jsonx::is_blank_java(&text) || utf16_len(&text) > 50000 {
         return fail_envelope(400, "teks kosong / terlalu panjang");
@@ -719,7 +731,7 @@ pub fn validate_prompt(body: &str, registry_json: &str, root: &Path) -> String {
             }
         }
     }
-    json!({"ok": true, "slot": slot, "text": text, "url": url, "project": project, "files": files})
+    json!({"ok": true, "slot": slot, "text": text, "url": url, "project": project, "files": files, "visible": visible})
         .to_string()
 }
 
@@ -734,6 +746,10 @@ pub fn validate_tts(body: &str, registry_json: &str) -> String {
     if find_entry(registry_json, slot).is_none() {
         return fail_envelope(404, &format!("no Space on slot {}", slot));
     }
+    let visible = match visible_value(&req) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
     let script = opt_string(&req, "script");
     if crate::jsonx::is_blank_java(&script) || utf16_len(&script) > 50000 {
         return fail_envelope(400, "naskah kosong / terlalu panjang");
@@ -760,7 +776,7 @@ pub fn validate_tts(body: &str, registry_json: &str) -> String {
             return fail_envelope(400, "url harus https://aistudio.google.com/...");
         }
     }
-    json!({"ok": true, "slot": slot, "script": script, "voice": voice, "model": model, "speaker": speaker, "url": url}).to_string()
+    json!({"ok": true, "slot": slot, "script": script, "voice": voice, "model": model, "speaker": speaker, "url": url, "visible": visible}).to_string()
 }
 
 /// POST /tts-record: validasi penuh (cermin handler). Slot default 7;
@@ -783,8 +799,12 @@ pub fn validate_tts_record(body: &str, registry_json: &str, now_ms: i64) -> Stri
             &format!("slot {} bukan AI Studio (host: {})", slot, own_host),
         );
     }
+    let visible = match visible_value(&req) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
     let file = sanitize_record_file_name(&opt_string(&req, "file"), slot, now_ms);
-    json!({"ok": true, "slot": slot, "file": file}).to_string()
+    json!({"ok": true, "slot": slot, "file": file, "visible": visible}).to_string()
 }
 
 /// POST /studio: validasi penuh (cermin handler). Slot default -1;
@@ -805,6 +825,10 @@ pub fn validate_studio(body: &str, registry_json: &str, root: &Path) -> String {
     if own_host != "studio.youtube.com" {
         return fail_envelope(400, "Space ini bukan YouTube Studio");
     }
+    let visible = match visible_value(&req) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
     let action = opt_string(&req, "action");
     if action != "dashboard" && action != "videos" && action != "upload" {
         return fail_envelope(400, "action harus dashboard / videos / upload");
@@ -840,7 +864,7 @@ pub fn validate_studio(body: &str, registry_json: &str, root: &Path) -> String {
             return fail_envelope(400, "schedule harus 'now' atau 'YYYY-MM-DD HH:MM'");
         }
     }
-    json!({"ok": true, "slot": slot, "action": action, "file": file, "title": title, "description": description, "schedule": schedule}).to_string()
+    json!({"ok": true, "slot": slot, "action": action, "file": file, "title": title, "description": description, "schedule": schedule, "visible": visible}).to_string()
 }
 
 /// Regex `^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$` (Kotlin `Regex.matches` =
@@ -889,13 +913,17 @@ pub fn validate_navigate(body: &str, registry_json: &str) -> String {
         Some(e) => e,
         None => return fail_envelope(404, &format!("no Space on slot {}", slot)),
     };
+    let visible = match visible_value(&req) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
     let url = opt_string(&req, "url");
     let want_host = uri_host(&url);
     let own_host = uri_host(&entry.url);
     if !url.starts_with("https://") || want_host.is_empty() || want_host != own_host {
         return fail_envelope(400, "url harus https://<situs Space ini>/...");
     }
-    json!({"ok": true, "slot": slot, "url": url}).to_string()
+    json!({"ok": true, "slot": slot, "url": url, "visible": visible}).to_string()
 }
 
 /// POST /freeze: validasi penuh (cermin handler).
@@ -917,7 +945,15 @@ pub fn validate_freeze(body: &str, registry_json: &str) -> String {
 /// Balasan /open: foreground/overlay -> 200 visible:true (+ "via":
 /// "overlay" bila overlay tanpa visible); background -> 202
 /// visible:false + needs_tap + note.
-pub fn open_response(name: &str, slot: i32, visible: bool, overlay: bool) -> ApiResponse {
+/// v0.1.88: `background` (tugas diminta `visible:false`, Space
+/// hangat) -> 200 visible:false + note background, TANPA needs_tap
+/// (tidak ada yang perlu diketuk — tugas tidak butuh layar).
+pub fn open_response(name: &str, slot: i32, visible: bool, overlay: bool, background: bool) -> ApiResponse {
+    if background {
+        return ok_json(
+            json!({"opened": name, "slot": slot, "visible": false, "note": BG_NOTE_OPEN}).to_string(),
+        );
+    }
     if visible || overlay {
         let mut obj = json!({"opened": name, "slot": slot, "visible": true});
         if overlay && !visible {
@@ -935,13 +971,20 @@ pub fn open_response(name: &str, slot: i32, visible: bool, overlay: bool) -> Api
 }
 
 /// Balasan /navigate: bentuk sama dengan /open, kunci "navigated".
+/// v0.1.88: `background` -> 200 visible:false + note background.
 pub fn navigate_response(
     name: &str,
     slot: i32,
     url: &str,
     visible: bool,
     overlay: bool,
+    background: bool,
 ) -> ApiResponse {
+    if background {
+        return ok_json(
+            json!({"navigated": name, "slot": slot, "url": url, "visible": false, "note": BG_NOTE}).to_string(),
+        );
+    }
     if visible || overlay {
         let mut obj = json!({"navigated": name, "slot": slot, "url": url, "visible": true});
         if overlay && !visible {
@@ -960,13 +1003,25 @@ pub fn navigate_response(
 
 /// Balasan 202 /prompt dan /tts (bentuk sama; /prompt membawa "files").
 /// "visible" di JSON = (visible || overlay) seperti Kotlin.
+/// v0.1.88: `background` -> 202 visible:false + note background,
+/// TANPA needs_tap.
 pub fn queued_response(
     name: &str,
     slot: i32,
     visible: bool,
     overlay: bool,
     files: Option<&[String]>,
+    background: bool,
 ) -> ApiResponse {
+    if background {
+        let mut obj = json!({"queued": name, "slot": slot, "visible": false, "status": "queued", "note": BG_NOTE});
+        if let Value::Object(map) = &mut obj {
+            if let Some(f) = files {
+                map.insert("files".to_string(), json!(f));
+            }
+        }
+        return ok_json_status(202, obj.to_string());
+    }
     let shown = visible || overlay;
     let mut obj = json!({"queued": name, "slot": slot, "visible": shown, "status": "queued"});
     if let Value::Object(map) = &mut obj {
@@ -990,7 +1045,14 @@ pub fn queued_response(
 
 /// Balasan 202 /tts-record (kunci "recording":true + "file" + note khusus).
 /// Tanpa nama Space (Kotlin tidak memasukkannya di rute ini).
-pub fn tts_record_response(slot: i32, file: &str, visible: bool, overlay: bool) -> ApiResponse {
+/// v0.1.88: `background` -> 202 visible:false + note background.
+pub fn tts_record_response(slot: i32, file: &str, visible: bool, overlay: bool, background: bool) -> ApiResponse {
+    if background {
+        return ok_json_status(
+            202,
+            json!({"recording": true, "slot": slot, "file": file, "visible": false, "status": "queued", "note": BG_NOTE}).to_string(),
+        );
+    }
     let shown = visible || overlay;
     let mut obj = if shown {
         json!({"recording": true, "slot": slot, "file": file, "visible": true, "status": "queued", "note": "rekaman berjalan di Space — cek /tts-record-status untuk nama + ukuran final"})
@@ -1006,13 +1068,21 @@ pub fn tts_record_response(slot: i32, file: &str, visible: bool, overlay: bool) 
 }
 
 /// Balasan 202 /studio (membawa "action").
+/// v0.1.88: `background` -> 202 visible:false + note background.
 pub fn studio_response(
     name: &str,
     slot: i32,
     action: &str,
     visible: bool,
     overlay: bool,
+    background: bool,
 ) -> ApiResponse {
+    if background {
+        return ok_json_status(
+            202,
+            json!({"queued": name, "slot": slot, "action": action, "visible": false, "status": "queued", "note": BG_NOTE}).to_string(),
+        );
+    }
     let mut obj = json!({"queued": name, "slot": slot, "action": action, "visible": visible || overlay, "status": "queued"});
     if let Value::Object(map) = &mut obj {
         if overlay && !visible {
@@ -1152,6 +1222,47 @@ pub fn watch_pickup_reason(overlay: bool) -> &'static str {
 /// WatchPickup gagal bila status masih "queued" dengan timestamp YANG SAMA.
 pub fn watch_pickup_should_fail(status: &str, updated: i64, queued_at: i64) -> bool {
     status == "queued" && updated == queued_at
+}
+
+// ---------- tugas background `visible:false` (v0.1.88) ----------
+
+/// Note balasan tugas background: jalan tanpa ambil layar.
+pub const BG_NOTE: &str = "Tugas berjalan di background — layar tidak diambil";
+/// Note /open background: tidak ada yang dijalankan, Space sudah hangat.
+pub const BG_NOTE_OPEN: &str = "Space sudah hangat — tetap di background, layar tidak diambil";
+/// Alasan gagal-jujur bila tugas `visible:false` ditujukan ke Space
+/// mati — WebView tidak ada tanpa activity, jadi eksekusi tidak
+/// mungkin tanpa tampil. Dipakai status file + balasan 409 + alasan
+/// watchPickup jalur background.
+pub const SPACE_COLD_REASON: &str = "Space mati — visible:false tidak bisa memanaskan tanpa ambil layar; panaskan sekali dengan visible:true atau buka manual";
+
+pub fn space_cold_reason() -> &'static str {
+    SPACE_COLD_REASON
+}
+
+/// Alasan gagal-jujur watchPickup jalur background: Space hangat saat
+/// dicek tapi tidak mengambil tugas dalam 60 detik.
+pub fn watch_pickup_reason_bg() -> &'static str {
+    "Space tidak mengambil tugas dalam 60 detik — visible:false tidak bisa memanaskan tanpa ambil layar; panaskan sekali dengan visible:true atau buka manual"
+}
+
+/// Space hangat = proses hidup DAN detak live < 30 dtk (aturan API 35:
+/// detak >30 dtk = Space tidak berjalan). `last_alive_ms` = kolom
+/// pertama file _live/<suffix>-status.txt (0 bila tidak ada).
+pub fn space_is_warm(process_alive: bool, last_alive_ms: i64, now_ms: i64) -> bool {
+    process_alive && last_alive_ms > 0 && (now_ms - last_alive_ms) <= 30_000
+}
+
+/// `visible` input: tidak ada (atau null) -> true = perilaku lama;
+/// ada -> HARUS boolean, bila bukan -> 400. `opt_bool` org.json
+/// memaksa string "true"/angka jadi boolean — di sini ditolak supaya
+/// pemanggil tidak salah kira.
+pub fn visible_value(req: &Value) -> Result<bool, String> {
+    match req.get("visible") {
+        None | Some(Value::Null) => Ok(true),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(fail_envelope(400, "visible harus boolean (true/false)")),
+    }
 }
 
 /// Satu baris log audit (cermin `logApiRequest`):
@@ -1709,34 +1820,34 @@ mod tests {
 
     #[test]
     fn balasan_tugas_202() {
-        let r = open_response("Claude 1", 1, true, false);
+        let r = open_response("Claude 1", 1, true, false, false);
         assert_eq!(r.status, 200);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["visible"], true);
         assert!(v.get("via").is_none());
-        let r = open_response("Claude 1", 1, false, true);
+        let r = open_response("Claude 1", 1, false, true, false);
         assert_eq!(r.status, 200);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["via"], "overlay");
-        let r = open_response("Claude 1", 1, false, false);
+        let r = open_response("Claude 1", 1, false, false, false);
         assert_eq!(r.status, 202);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["needs_tap"], true);
-        let r = queued_response("Claude 1", 1, false, true, Some(&["a.pdf".to_string()]));
+        let r = queued_response("Claude 1", 1, false, true, Some(&["a.pdf".to_string()]), false);
         assert_eq!(r.status, 202);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["visible"], true);
         assert_eq!(v["via"], "overlay");
         assert_eq!(v["files"], json!(["a.pdf"]));
-        let r = queued_response("AI Studio", 7, false, false, None);
+        let r = queued_response("AI Studio", 7, false, false, None, false);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["visible"], false);
         assert!(v.get("files").is_none());
-        let r = tts_record_response(7, "r.webm", true, false);
+        let r = tts_record_response(7, "r.webm", true, false, false);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["recording"], true);
         assert_eq!(v["file"], "r.webm");
-        let r = studio_response("YT Studio", 9, "upload", false, false);
+        let r = studio_response("YT Studio", 9, "upload", false, false, false);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["action"], "upload");
         assert_eq!(v["needs_tap"], true);
@@ -1744,8 +1855,140 @@ mod tests {
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["slot"], 9);
         assert_eq!(v["frozen"], true);
-        let r = navigate_response("Claude 1", 1, "https://claude.ai/chat/x", true, false);
+        let r = navigate_response("Claude 1", 1, "https://claude.ai/chat/x", true, false, false);
         assert_eq!(r.status, 200);
+    }
+
+    #[test]
+    fn visible_input_validator() {
+        // Default: tidak ada -> true (perilaku lama).
+        let v = parse_envelope(&validate_open(r#"{"slot":1}"#, REGISTRY));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], true);
+        // visible:false diterima keenam rute.
+        let v = parse_envelope(&validate_open(r#"{"slot":1,"visible":false}"#, REGISTRY));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], false);
+        let base = temp_root();
+        let root = base.join("SenzSpace");
+        file_store::ensure(&root);
+        std::fs::write(root.join("_inbox").join("lamp.pdf"), b"x").unwrap();
+        std::fs::write(root.join("_inbox").join("vid.mp4"), b"x").unwrap();
+        let v = parse_envelope(&validate_prompt(
+            r#"{"slot":1,"text":"halo","visible":false}"#,
+            REGISTRY,
+            &root,
+        ));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], false);
+        let v = parse_envelope(&validate_tts(r#"{"script":"x","visible":false}"#, REGISTRY));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], false);
+        let v = parse_envelope(&validate_tts_record(r#"{"visible":false}"#, REGISTRY, 1));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], false);
+        let v = parse_envelope(&validate_studio(
+            r#"{"slot":9,"action":"dashboard","visible":false}"#,
+            REGISTRY,
+            &root,
+        ));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], false);
+        let v = parse_envelope(&validate_navigate(
+            r#"{"slot":1,"url":"https://claude.ai/chat/abc","visible":false}"#,
+            REGISTRY,
+        ));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], false);
+        // visible bukan boolean -> 400 keenam rute (string / angka / objek).
+        let v = parse_envelope(&validate_open(r#"{"slot":1,"visible":"false"}"#, REGISTRY));
+        assert_eq!(v["code"], 400);
+        assert_eq!(v["message"], "visible harus boolean (true/false)");
+        let v = parse_envelope(&validate_prompt(
+            r#"{"slot":1,"text":"halo","visible":0}"#,
+            REGISTRY,
+            &root,
+        ));
+        assert_eq!(v["code"], 400);
+        let v = parse_envelope(&validate_tts(r#"{"script":"x","visible":1}"#, REGISTRY));
+        assert_eq!(v["code"], 400);
+        let v = parse_envelope(&validate_tts_record(r#"{"visible":{}}"#, REGISTRY, 1));
+        assert_eq!(v["code"], 400);
+        let v = parse_envelope(&validate_studio(
+            r#"{"slot":9,"action":"dashboard","visible":"ya"}"#,
+            REGISTRY,
+            &root,
+        ));
+        assert_eq!(v["code"], 400);
+        let v = parse_envelope(&validate_navigate(
+            r#"{"slot":1,"url":"https://claude.ai/chat/abc","visible":[false]}"#,
+            REGISTRY,
+        ));
+        assert_eq!(v["code"], 400);
+        // visible null = tidak ada -> true.
+        let v = parse_envelope(&validate_open(r#"{"slot":1,"visible":null}"#, REGISTRY));
+        assert!(ok(&v));
+        assert_eq!(v["visible"], true);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn balasan_tugas_background() {
+        // Keenam rute: background -> visible:false + note background,
+        // TANPA needs_tap; /open + /navigate tetap 200, antrean 202.
+        let r = open_response("Claude 1", 1, false, false, true);
+        assert_eq!(r.status, 200);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["visible"], false);
+        assert!(v.get("needs_tap").is_none());
+        assert_eq!(v["note"], BG_NOTE_OPEN);
+        let r = navigate_response("Claude 1", 1, "https://claude.ai/chat/x", false, false, true);
+        assert_eq!(r.status, 200);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["visible"], false);
+        assert!(v.get("needs_tap").is_none());
+        assert_eq!(v["note"], BG_NOTE);
+        let r = queued_response("Claude 1", 1, false, false, Some(&["a.pdf".to_string()]), true);
+        assert_eq!(r.status, 202);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["visible"], false);
+        assert!(v.get("needs_tap").is_none());
+        assert_eq!(v["note"], BG_NOTE);
+        assert_eq!(v["files"], json!(["a.pdf"]));
+        let r = queued_response("AI Studio", 7, false, false, None, true);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["visible"], false);
+        assert_eq!(v["status"], "queued");
+        let r = tts_record_response(7, "r.webm", false, false, true);
+        assert_eq!(r.status, 202);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["recording"], true);
+        assert_eq!(v["visible"], false);
+        assert!(v.get("needs_tap").is_none());
+        let r = studio_response("YT Studio", 9, "upload", false, false, true);
+        assert_eq!(r.status, 202);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["action"], "upload");
+        assert_eq!(v["visible"], false);
+        assert!(v.get("needs_tap").is_none());
+        // background mengalahkan visible/overlay: tetap false.
+        let r = open_response("Claude 1", 1, true, true, true);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["visible"], false);
+        assert!(v.get("via").is_none());
+    }
+
+    #[test]
+    fn space_hangat_batas() {
+        assert!(space_is_warm(true, 1000, 1000 + 30_000));
+        assert!(!space_is_warm(true, 1000, 1000 + 30_001));
+        assert!(!space_is_warm(false, 1000, 1000));
+        assert!(!space_is_warm(true, 0, 1000));
+        // Detak dari masa depan (jam miring) tetap hangat.
+        assert!(space_is_warm(true, 2000, 1000));
+        assert!(space_cold_reason().contains("visible:false"));
+        assert!(space_cold_reason().contains("visible:true"));
+        assert!(watch_pickup_reason_bg().contains("60 detik"));
     }
 
     #[test]
@@ -1851,6 +2094,9 @@ mod tests {
         // 500 + kode tak dikenal -> INTERNAL.
         assert!(error_envelope(500, "internal error").contains("\"code\":\"INTERNAL\""));
         assert!(error_envelope(418, "aneh").contains("\"code\":\"INTERNAL\""));
+        // 409: Space mati untuk tugas background.
+        assert!(error_envelope(409, "Space mati — visible:false tidak bisa memanaskan tanpa ambil layar; panaskan sekali dengan visible:true atau buka manual").contains("\"code\":\"SPACE_COLD\""));
+        assert!(error_envelope(409, "Space mati — x").contains("Panaskan Space sekali"));
         // Pesan asli dipertahankan di "message", hint terisi.
         let e = error_envelope(404, "no Space on slot 3");
         assert!(e.contains("\"message\":\"no Space on slot 3\""));

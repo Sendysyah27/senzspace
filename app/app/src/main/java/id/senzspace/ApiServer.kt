@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import android.util.Log
@@ -145,6 +146,14 @@ object ApiToken {
 class ApiServer(private val ctx: Context) {
     companion object {
         const val PORT = 19335
+        // v0.1.88: aksi broadcast tugas API background (visible:false)
+        // + extra slot target — pola shed
+        // (WatchdogGuardService.ACTION_SHED_SPACE): broadcast
+        // eksplisit dalam paket, tidak ada receiver di manifest,
+        // tidak ada aksi sistem. Receiver dinamis di BrowserActivity
+        // hanya menerima bila slot cocok.
+        const val ACTION_API_TASK = "id.senzspace.debug.action.API_TASK"
+        const val EXTRA_API_TASK_SLOT = "extra_api_task_slot"
         // v0.1.39: format suara VO default.
         const val DEFAULT_VOICE = "Very bright, high-pitched, cheerful Indonesian male voice, fast-paced, energetic, punchy, crisp, lively, natural Indonesian accent, speed 1.4x"
         // v0.1.41: model TTS starred + voice (nama).
@@ -844,6 +853,65 @@ class ApiServer(private val ctx: Context) {
         }
     }
 
+    /** v0.1.88 (`visible:false`): Space hangat = proses hidup DAN
+     *  detak live < 30 dtk (aturan API 35; keputusan ambang di Rust
+     *  `api_routes::space_is_warm`, input dari /spaces yang sama).
+     *  False bila data /spaces tidak bisa dibaca — gagal jujur,
+     *  jangan luncurkan. */
+    private fun isSpaceWarm(slot: Int): Boolean {
+        val sp = spaceJsonList().firstOrNull { it.optInt("slot", -1) == slot } ?: return false
+        return try {
+            RustBridge.nativeApiSpaceIsWarm(
+                sp.optBoolean("process_alive", false),
+                sp.optLong("last_alive_ms", 0L),
+                System.currentTimeMillis()
+            )
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** v0.1.88: alasan Space mati untuk tugas background (Rust
+     *  `api_routes::SPACE_COLD_REASON`); "" bila native gagal. */
+    private fun spaceColdReason(): String {
+        return try {
+            RustBridge.nativeApiSpaceColdReason()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    /** v0.1.88: alasan gagal-jujur watchPickup jalur background
+     *  (Rust `api_routes::watch_pickup_reason_bg`); "" bila
+     *  native gagal. */
+    private fun watchPickupReasonBg(): String {
+        return try {
+            RustBridge.nativeApiWatchPickupReasonBg()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    /** v0.1.88: kirim tugas API ke Space HANGAT tanpa ambil layar.
+     *  Broadcast eksplisit dalam paket (setPackage) — pola yang sama
+     *  dengan shed (WatchdogGuardService.ACTION_SHED_SPACE).
+     *  Receiver dinamis di BrowserActivity hanya menerima bila slot
+     *  cocok, lalu memanggil consumeApi* yang sama dengan
+     *  onNewIntent — JANGAN duplikasi logika eksekutor. `fill`
+     *  mengisi extra EXTRA_API_* yang sama dengan SpaceLauncher. */
+    private fun sendApiTaskBroadcast(entry: SpaceRegistry.SpaceEntry, fill: Intent.() -> Unit) {
+        try {
+            val intent = Intent(ACTION_API_TASK).apply {
+                setPackage(ctx.packageName)
+                putExtra(EXTRA_API_TASK_SLOT, entry.slot)
+                fill()
+            }
+            ctx.sendBroadcast(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "sendApiTaskBroadcast gagal: ${e.message}")
+        }
+    }
+
     /** JSON array /spaces dari Rust (input dikumpulkan Kotlin: proses hidup, fgs, beku). */
     private fun rustSpacesJsonString(): String {
         val registry = SpaceRegistry.loadJson(ctx)
@@ -979,12 +1047,16 @@ class ApiServer(private val ctx: Context) {
      *  kunci "recording": true (tts-record), bukan "queued": nama.
      *  `visibleNote` = catatan tambahan cabang visible (tts-record).
      *  `extra` = field tambahan tiap aksi (files/action/file) —
-     *  urutan kunci persis aslinya (key, slot, extra, visible, …). */
+     *  urutan kunci persis aslinya (key, slot, extra, visible, …).
+     *  v0.1.88: `background` (tugas diminta visible:false, Space
+     *  hangat) -> visible:false + note background, TANPA needs_tap
+     *  dan TANPA notifikasi. */
     private fun sendQueuedOrNotify(
         client: Socket, entry: SpaceRegistry.SpaceEntry, packed: String?,
         visible: Boolean, overlay: Boolean,
         keyIsRecording: Boolean, visibleNote: String?,
-        extra: JSONObject.() -> Unit
+        extra: JSONObject.() -> Unit,
+        background: Boolean = false
     ) {
         if (packed != null && sendPackedJson(client, packed)) return
         // Fase 8: JSON fallback dibangun Rust (api_dispatch),
@@ -992,8 +1064,24 @@ class ApiServer(private val ctx: Context) {
         val extraInner = JSONObject().apply { extra() }.toString()
             .removeSurrounding("{", "}")
         val rustJson = try {
-            RustBridge.nativeApiQueuedFallbackJson(entry.name, entry.slot, visible, overlay, keyIsRecording, visibleNote ?: "", extraInner)
+            RustBridge.nativeApiQueuedFallbackJson(entry.name, entry.slot, visible, overlay, keyIsRecording, visibleNote ?: "", extraInner, background)
         } catch (_: Throwable) { null }
+        if (background) {
+            if (rustJson != null) {
+                try { sendJson(client, 202, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
+            }
+            // Native gagal: bangun manual — teks note sama dengan
+            // Rust api_routes::BG_NOTE; TANPA needs_tap / notifikasi.
+            sendJson(client, 202, JSONObject().apply {
+                if (keyIsRecording) put("recording", true) else put("queued", entry.name)
+                put("slot", entry.slot)
+                extra()
+                put("visible", false)
+                put("status", "queued")
+                put("note", "Tugas berjalan di background — layar tidak diambil")
+            })
+            return
+        }
         if (visible || overlay) {
             if (rustJson != null) {
                 try { sendJson(client, 202, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
@@ -1025,18 +1113,38 @@ class ApiServer(private val ctx: Context) {
     }
 
     /** Fase 7: kirim respons buka/navigasi (packed Rust) atau fallback
-     *  JSON + notifikasi bila Space di background. */
+     *  JSON + notifikasi bila Space di background.
+     *  v0.1.88: `background` (tugas diminta visible:false, Space
+     *  hangat) -> 200 visible:false + note background, TANPA
+     *  needs_tap dan TANPA notifikasi. */
     private fun sendLaunchOrNotify(
         client: Socket, entry: SpaceRegistry.SpaceEntry, packed: String?,
         visible: Boolean, overlay: Boolean, key: String, url: String?,
-        hiddenNote: String
+        hiddenNote: String,
+        background: Boolean = false
     ) {
         if (packed != null && sendPackedJson(client, packed)) return
         // Fase 8: JSON fallback dibangun Rust (api_dispatch),
         // JSONObject lama bila native gagal / JSON tidak terurai.
         val rustJson = try {
-            RustBridge.nativeApiLaunchFallbackJson(entry.name, entry.slot, visible, overlay, key, url ?: "", hiddenNote)
+            RustBridge.nativeApiLaunchFallbackJson(entry.name, entry.slot, visible, overlay, key, url ?: "", hiddenNote, background)
         } catch (_: Throwable) { null }
+        if (background) {
+            if (rustJson != null) {
+                try { sendJson(client, 200, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
+            }
+            // Native gagal: bangun manual — teks note sama dengan
+            // Rust api_routes::BG_NOTE_OPEN (opened) / BG_NOTE
+            // (navigated); TANPA needs_tap / notifikasi.
+            sendJson(client, 200, JSONObject().apply {
+                put(key, entry.name)
+                put("slot", entry.slot)
+                if (url != null) put("url", url)
+                put("visible", false)
+                put("note", if (key == "opened") "Space sudah hangat — tetap di background, layar tidak diambil" else "Tugas berjalan di background — layar tidak diambil")
+            })
+            return
+        }
         if (visible || overlay) {
             if (rustJson != null) {
                 try { sendJson(client, 200, JSONObject(rustJson)); return } catch (_: Exception) { /* jatuh ke legacy */ }
@@ -1161,8 +1269,25 @@ class ApiServer(private val ctx: Context) {
                 val entry = entryOr404(client, slot) ?: return
                 val clearData = f.optBoolean("clearData", false)
                 val splitWith = if (f.isNull("splitWith")) null else f.optInt("splitWith", -1)
+                val wantVisible = f.optBoolean("visible", true)
                 val visible = appHasVisibleWindow()
                 val overlay = Settings.canDrawOverlays(ctx)
+                if (!wantVisible) {
+                    // v0.1.88: tanpa ambil layar — Space harus sudah
+                    // hangat; mati = gagal jujur 409, JANGAN
+                    // luncurkan / notifikasi. Hangat = tidak ada yang
+                    // dijalankan, Space tetap di background.
+                    if (!isSpaceWarm(slot)) {
+                        sendJson(client, 409, JSONObject().put("error", spaceColdReason()))
+                        return
+                    }
+                    try {
+                        GuardPromoter.promoteAll(ctx)
+                    } catch (_: Exception) {
+                    }
+                    sendLaunchOrNotify(client, entry, rustOrNull { RustBridge.nativeApiOpenResponse(entry.name, slot, visible, overlay, true) }, visible, overlay, "opened", null, "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space", background = true)
+                    return
+                }
                 SpaceLauncher.open(
                     ctx, entry,
                     clearData = clearData,
@@ -1174,7 +1299,7 @@ class ApiServer(private val ctx: Context) {
                 }
                 // Fase 7: /open tanpa url di fallback (seperti aslinya);
                 // note hidden = teks asli "app di background…".
-                sendLaunchOrNotify(client, entry, rustOrNull { RustBridge.nativeApiOpenResponse(entry.name, slot, visible, overlay) }, visible, overlay, "opened", null, "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
+                sendLaunchOrNotify(client, entry, rustOrNull { RustBridge.nativeApiOpenResponse(entry.name, slot, visible, overlay, false) }, visible, overlay, "opened", null, "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
 
             }
             // v0.1.85 (audit CODE-03): POST /upload TIDAK lagi
@@ -1225,16 +1350,41 @@ class ApiServer(private val ctx: Context) {
                     for (i in 0 until filesArr.length()) files.add(filesArr.optString(i, ""))
                 }
                 val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writePromptStatus(suffix, "queued", "menunggu Space tampil")
+                val wantVisible = f.optBoolean("visible", true)
                 val visible = appHasVisibleWindow()
                 val overlay = Settings.canDrawOverlays(ctx)
+                if (!wantVisible) {
+                    // v0.1.88: tanpa ambil layar — Space harus sudah
+                    // hangat; mati = status failed + 409 jujur, JANGAN
+                    // luncurkan / notifikasi. Hangat = kirim lewat
+                    // broadcast dalam paket ke activity yang hidup.
+                    if (!isSpaceWarm(slot)) {
+                        val reason = spaceColdReason()
+                        writePromptStatus(suffix, "failed", reason)
+                        sendJson(client, 409, JSONObject().put("error", reason))
+                        return
+                    }
+                    val queuedAt = writePromptStatus(suffix, "queued", "menunggu Space mengambil tugas")
+                    sendApiTaskBroadcast(entry) {
+                        putExtra(MainActivity.EXTRA_API_PROMPT_TEXT, text)
+                        putStringArrayListExtra(MainActivity.EXTRA_API_PROMPT_FILES, ArrayList(files))
+                        if (url != null) putExtra(MainActivity.EXTRA_API_PROMPT_URL, url)
+                        if (project != null) putExtra(MainActivity.EXTRA_API_PROMPT_PROJECT, project)
+                    }
+                    watchPickup(suffix, "prompt", queuedAt, overlay, background = true)
+                    sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, JSONArray(files).toString(), true) }, visible, overlay, false, null, background = true) {
+                        put("files", org.json.JSONArray(files))
+                    }
+                    return
+                }
+                val queuedAt = writePromptStatus(suffix, "queued", "menunggu Space tampil")
                 SpaceLauncher.open(
                     ctx, entry,
                     promptText = text, promptFiles = files,
                     promptUrl = url, promptProject = project
                 )
                 watchPickup(suffix, "prompt", queuedAt, overlay)
-                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, JSONArray(files).toString()) }, visible, overlay, false, null) {
+                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, JSONArray(files).toString(), false) }, visible, overlay, false, null) {
                     put("files", org.json.JSONArray(files))
                 }
 
@@ -1253,9 +1403,33 @@ class ApiServer(private val ctx: Context) {
                 val speaker = f.optString("speaker", "")
                 val url = if (f.isNull("url")) null else f.optString("url", "")
                 val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writeTtsStatus(suffix, "queued", "menunggu Space tampil")
+                val wantVisible = f.optBoolean("visible", true)
                 val visible = appHasVisibleWindow()
                 val overlay = Settings.canDrawOverlays(ctx)
+                if (!wantVisible) {
+                    // v0.1.88: tanpa ambil layar (pola /prompt).
+                    if (!isSpaceWarm(slot)) {
+                        val reason = spaceColdReason()
+                        writeTtsStatus(suffix, "failed", reason)
+                        sendJson(client, 409, JSONObject().put("error", reason))
+                        return
+                    }
+                    val queuedAt = writeTtsStatus(suffix, "queued", "menunggu Space mengambil tugas")
+                    sendApiTaskBroadcast(entry) {
+                        putExtra(MainActivity.EXTRA_API_TTS_SCRIPT, script)
+                        putExtra(MainActivity.EXTRA_API_TTS_VOICE, voice)
+                        putExtra(MainActivity.EXTRA_API_TTS_MODEL, model)
+                        if (url != null) putExtra(MainActivity.EXTRA_API_TTS_URL, url)
+                        putExtra(MainActivity.EXTRA_API_TTS_SPEAKER, speaker)
+                    }
+                    watchPickup(suffix, "tts", queuedAt, overlay, background = true)
+                    // Fase 7: /tts memakai nativeApiQueuedResponse (files=null)
+                    // seperti aslinya; fallback "queued" (bukan "recording")
+                    // tanpa text/voice — persis fallback asli.
+                    sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, null, true) }, visible, overlay, false, null, background = true) {}
+                    return
+                }
+                val queuedAt = writeTtsStatus(suffix, "queued", "menunggu Space tampil")
                 SpaceLauncher.open(
                     ctx, entry,
                     ttsScript = script, ttsVoice = voice,
@@ -1266,7 +1440,7 @@ class ApiServer(private val ctx: Context) {
                 // Fase 7: /tts memakai nativeApiQueuedResponse (files=null)
                 // seperti aslinya; fallback "queued" (bukan "recording")
                 // tanpa text/voice — persis fallback asli.
-                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, null) }, visible, overlay, false, null) {}
+                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiQueuedResponse(entry.name, slot, visible, overlay, null, false) }, visible, overlay, false, null) {}
 
             }
             "tts_status" -> {
@@ -1279,15 +1453,37 @@ class ApiServer(private val ctx: Context) {
                 val entry = entryOr404(client, slot) ?: return
                 val file = f.optString("file", "")
                 val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writeTtsRecordStatus(suffix, "queued", "menunggu Space tampil", file)
+                val wantVisible = f.optBoolean("visible", true)
                 val visible = appHasVisibleWindow()
                 val overlay = Settings.canDrawOverlays(ctx)
+                if (!wantVisible) {
+                    // v0.1.88: tanpa ambil layar (pola /prompt).
+                    if (!isSpaceWarm(slot)) {
+                        val reason = spaceColdReason()
+                        writeTtsRecordStatus(suffix, "failed", reason, file)
+                        sendJson(client, 409, JSONObject().put("error", reason))
+                        return
+                    }
+                    val queuedAt = writeTtsRecordStatus(suffix, "queued", "menunggu Space mengambil tugas", file)
+                    sendApiTaskBroadcast(entry) {
+                        putExtra(MainActivity.EXTRA_API_TTS_RECORD_FILE, file)
+                    }
+                    watchPickup(suffix, "ttsrecord", queuedAt, overlay, background = true)
+                    // Fase 7: /tts-record memakai nativeApiTtsRecordResponse
+                    // (recording + file) seperti aslinya; note khusus hanya
+                    // di cabang visible (helper: visibleNote).
+                    sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiTtsRecordResponse(slot, file, visible, overlay, true) }, visible, overlay, true, "rekaman berjalan di Space — cek /tts-record-status untuk nama + ukuran final", background = true) {
+                        put("file", file)
+                    }
+                    return
+                }
+                val queuedAt = writeTtsRecordStatus(suffix, "queued", "menunggu Space tampil", file)
                 SpaceLauncher.open(ctx, entry, ttsRecordFile = file)
                 watchPickup(suffix, "ttsrecord", queuedAt, overlay)
                 // Fase 7: /tts-record memakai nativeApiTtsRecordResponse
                 // (recording + file) seperti aslinya; note khusus hanya
                 // di cabang visible (helper: visibleNote).
-                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiTtsRecordResponse(slot, file, visible, overlay) }, visible, overlay, true, "rekaman berjalan di Space — cek /tts-record-status untuk nama + ukuran final") {
+                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiTtsRecordResponse(slot, file, visible, overlay, false) }, visible, overlay, true, "rekaman berjalan di Space — cek /tts-record-status untuk nama + ukuran final") {
                     put("file", file)
                 }
 
@@ -1307,9 +1503,35 @@ class ApiServer(private val ctx: Context) {
                 val description = if (isUpload) f.optString("description", "") else null
                 val schedule = if (isUpload) f.optString("schedule", "now") else null
                 val suffix = SpaceRegistry.suffixForSlot(slot)
-                val queuedAt = writeStudioStatus(suffix, "queued", "menunggu Space tampil")
+                val wantVisible = f.optBoolean("visible", true)
                 val visible = appHasVisibleWindow()
                 val overlay = Settings.canDrawOverlays(ctx)
+                if (!wantVisible) {
+                    // v0.1.88: tanpa ambil layar (pola /prompt).
+                    if (!isSpaceWarm(slot)) {
+                        val reason = spaceColdReason()
+                        writeStudioStatus(suffix, "failed", reason)
+                        sendJson(client, 409, JSONObject().put("error", reason))
+                        return
+                    }
+                    val queuedAt = writeStudioStatus(suffix, "queued", "menunggu Space mengambil tugas")
+                    sendApiTaskBroadcast(entry) {
+                        putExtra(MainActivity.EXTRA_API_STUDIO_ACTION, action)
+                        if (file != null) putExtra(MainActivity.EXTRA_API_STUDIO_FILE, file)
+                        if (title != null) putExtra(MainActivity.EXTRA_API_STUDIO_TITLE, title)
+                        if (description != null) putExtra(MainActivity.EXTRA_API_STUDIO_DESCRIPTION, description)
+                        if (schedule != null) putExtra(MainActivity.EXTRA_API_STUDIO_SCHEDULE, schedule)
+                    }
+                    watchPickup(suffix, "studio", queuedAt, overlay, background = true)
+                    // Fase 7: /studio memakai nativeApiStudioResponse
+                    // (queued + action) seperti aslinya; fallback hanya
+                    // "action" (tanpa file/title).
+                    sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiStudioResponse(entry.name, slot, action, visible, overlay, true) }, visible, overlay, false, null, background = true) {
+                        put("action", action)
+                    }
+                    return
+                }
+                val queuedAt = writeStudioStatus(suffix, "queued", "menunggu Space tampil")
                 SpaceLauncher.open(
                     ctx, entry,
                     studioAction = action, studioFile = file,
@@ -1321,7 +1543,7 @@ class ApiServer(private val ctx: Context) {
                 // Fase 7: /studio memakai nativeApiStudioResponse
                 // (queued + action) seperti aslinya; fallback hanya
                 // "action" (tanpa file/title).
-                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiStudioResponse(entry.name, slot, action, visible, overlay) }, visible, overlay, false, null) {
+                sendQueuedOrNotify(client, entry, rustOrNull { RustBridge.nativeApiStudioResponse(entry.name, slot, action, visible, overlay, false) }, visible, overlay, false, null) {
                     put("action", action)
                 }
 
@@ -1360,13 +1582,32 @@ class ApiServer(private val ctx: Context) {
                 val slot = f.optInt("slot", -1)
                 val entry = entryOr404(client, slot) ?: return
                 val url = f.optString("url", "")
+                val wantVisible = f.optBoolean("visible", true)
                 val visible = appHasVisibleWindow()
                 val overlay = Settings.canDrawOverlays(ctx)
+                if (!wantVisible) {
+                    // v0.1.88: tanpa ambil layar — Space harus sudah
+                    // hangat; mati = gagal jujur 409, JANGAN
+                    // luncurkan / notifikasi. Hangat = navigasi
+                    // dikirim lewat broadcast dalam paket.
+                    if (!isSpaceWarm(slot)) {
+                        sendJson(client, 409, JSONObject().put("error", spaceColdReason()))
+                        return
+                    }
+                    sendApiTaskBroadcast(entry) {
+                        putExtra(MainActivity.EXTRA_API_NAVIGATE_URL, url)
+                    }
+                    // Fase 7: /navigate memakai nativeApiNavigateResponse
+                    // (nama, slot, url, visible, overlay) seperti aslinya;
+                    // note hidden = teks asli "app di background…".
+                    sendLaunchOrNotify(client, entry, rustOrNull { RustBridge.nativeApiNavigateResponse(entry.name, slot, url, visible, overlay, true) }, visible, overlay, "navigated", url, "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space", background = true)
+                    return
+                }
                 SpaceLauncher.open(ctx, entry, navigateUrl = url)
                 // Fase 7: /navigate memakai nativeApiNavigateResponse
                 // (nama, slot, url, visible, overlay) seperti aslinya;
                 // note hidden = teks asli "app di background…".
-                sendLaunchOrNotify(client, entry, rustOrNull { RustBridge.nativeApiNavigateResponse(entry.name, slot, url, visible, overlay) }, visible, overlay, "navigated", url, "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
+                sendLaunchOrNotify(client, entry, rustOrNull { RustBridge.nativeApiNavigateResponse(entry.name, slot, url, visible, overlay, false) }, visible, overlay, "navigated", url, "app di background — ketuk notifikasi 'Buka ${entry.name}' untuk menampilkan Space")
 
             }
             "freeze" -> {
@@ -1518,7 +1759,7 @@ class ApiServer(private val ctx: Context) {
      *  insiden VO Charger 00:28-00:41. Bila activity akhirnya
      *  jalan (telat), tulisannya sendiri (running/done/failed)
      *  menimpa status ini — tidak ada konflik. */
-    private fun watchPickup(suffix: String, kind: String, queuedAt: Long, overlay: Boolean) {
+    private fun watchPickup(suffix: String, kind: String, queuedAt: Long, overlay: Boolean, background: Boolean = false) {
         Thread({
             try {
                 Thread.sleep(60_000)
@@ -1533,7 +1774,10 @@ class ApiServer(private val ctx: Context) {
                 return@Thread
             }
             if (watchPickupShouldFail(cur.optString("status"), cur.optLong("updated"), queuedAt)) {
-                val reason = watchPickupReason(overlay)
+                // v0.1.88: jalur background pakai alasan sendiri —
+                // alasan overlay (izin tampil) menyesatkan bila tugas
+                // memang diminta tanpa ambil layar.
+                val reason = if (background) watchPickupReasonBg() else watchPickupReason(overlay)
                 try {
                     JSONObject().apply {
                         put("status", "failed")

@@ -1654,6 +1654,11 @@ abstract class BrowserActivity : AppCompatActivity() {
             ) {
                 if (intent?.action == WatchdogGuardService.ACTION_SHED_SPACE) {
                     onShedBroadcast(intent)
+                } else if (intent?.action == ApiServer.ACTION_API_TASK) {
+                    // v0.1.88: tugas API background (visible:false) —
+                    // hanya bila slot cocok; pakai consumeApi* yang
+                    // sama dengan onNewIntent.
+                    if (intent != null) onApiTaskBroadcast(intent)
                 } else if (intent?.action == ACTION_WEBVIEW_DEBUG) {
                     // v0.1.85 (audit CODE-06): toggle debug WebView
                     // berlaku langsung di Space yang sudah jalan —
@@ -1672,6 +1677,7 @@ abstract class BrowserActivity : AppCompatActivity() {
         try {
             val filter = android.content.IntentFilter().apply {
                 addAction(WatchdogGuardService.ACTION_SHED_SPACE)
+                addAction(ApiServer.ACTION_API_TASK)
                 addAction(ACTION_WEBVIEW_DEBUG)
             }
             if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -3230,6 +3236,31 @@ abstract class BrowserActivity : AppCompatActivity() {
         if (isForeground) return
         if (!::webView.isInitialized || shedWebViewDestroyed) return
         shedWebViewNow("broadcast")
+    }
+
+    /** v0.1.88 — tugas API background (POST visible:false): broadcast
+     *  eksplisit dalam paket dari ApiServer. Hanya Space yang slot-nya
+     *  cocok yang mengambil (pola onShedBroadcast di atas); WebView
+     *  yang sudah di-shed tidak bisa mengeksekusi — lewati,
+     *  watchPickup akan gagal jujur sesudah 60 dtk. Payload dibaca
+     *  consumeApi* yang sama dengan onNewIntent — JANGAN duplikasi
+     *  logika eksekutor. */
+    private fun onApiTaskBroadcast(intent: android.content.Intent) {
+        val slot = intent.getIntExtra(ApiServer.EXTRA_API_TASK_SLOT, -1)
+        val mySlot = try {
+            SpaceRegistry.load(this).firstOrNull {
+                SpaceRegistry.suffixForSlot(it.slot) == dataDirectorySuffix
+            }?.slot
+        } catch (e: Exception) {
+            null
+        }
+        if (slot < 0 || slot != mySlot) return
+        if (!::webView.isInitialized || shedWebViewDestroyed) return
+        consumeApiPrompt(intent)
+        consumeApiTts(intent)
+        consumeApiTtsRecord(intent)
+        consumeApiStudio(intent)
+        consumeApiNavigate(intent)
     }
 
     /** v0.1.79 — jalur shed yang dipakai onShedBroadcast (broadcast

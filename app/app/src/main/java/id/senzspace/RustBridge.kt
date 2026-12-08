@@ -356,25 +356,28 @@ object RustBridge {
 
     // ---- Fase 2: ApiServer balasan + GET ----
 
-    /** Balasan /open — packed "<status>\n<body>" (200 tampil / 202 needs_tap). */
+    /** Balasan /open — packed "<status>\n<body>" (200 tampil / 202 needs_tap).
+     *  v0.1.88: `background` (tugas diminta visible:false, Space hangat)
+     *  -> 200 visible:false + note background, tanpa needs_tap. */
     @JvmStatic
-    external fun nativeApiOpenResponse(name: String, slot: Int, visible: Boolean, overlay: Boolean): String
+    external fun nativeApiOpenResponse(name: String, slot: Int, visible: Boolean, overlay: Boolean, background: Boolean): String
 
-    /** Balasan /navigate — packed (200 / 202). */
+    /** Balasan /navigate — packed (200 / 202). v0.1.88: `background` -> 200 visible:false + note. */
     @JvmStatic
-    external fun nativeApiNavigateResponse(name: String, slot: Int, url: String, visible: Boolean, overlay: Boolean): String
+    external fun nativeApiNavigateResponse(name: String, slot: Int, url: String, visible: Boolean, overlay: Boolean, background: Boolean): String
 
-    /** Balasan 202 /prompt dan /tts (filesJson null untuk /tts) — packed. */
+    /** Balasan 202 /prompt dan /tts (filesJson null untuk /tts) — packed.
+     *  v0.1.88: `background` -> 202 visible:false + note, tanpa needs_tap. */
     @JvmStatic
-    external fun nativeApiQueuedResponse(name: String, slot: Int, visible: Boolean, overlay: Boolean, filesJson: String?): String
+    external fun nativeApiQueuedResponse(name: String, slot: Int, visible: Boolean, overlay: Boolean, filesJson: String?, background: Boolean): String
 
-    /** Balasan 202 /tts-record — packed. */
+    /** Balasan 202 /tts-record — packed. v0.1.88: `background` -> 202 visible:false + note. */
     @JvmStatic
-    external fun nativeApiTtsRecordResponse(slot: Int, file: String, visible: Boolean, overlay: Boolean): String
+    external fun nativeApiTtsRecordResponse(slot: Int, file: String, visible: Boolean, overlay: Boolean, background: Boolean): String
 
-    /** Balasan 202 /studio — packed. */
+    /** Balasan 202 /studio — packed. v0.1.88: `background` -> 202 visible:false + note. */
     @JvmStatic
-    external fun nativeApiStudioResponse(name: String, slot: Int, action: String, visible: Boolean, overlay: Boolean): String
+    external fun nativeApiStudioResponse(name: String, slot: Int, action: String, visible: Boolean, overlay: Boolean, background: Boolean): String
 
     /** Balasan /freeze {"slot","frozen"} — packed (200). */
     @JvmStatic
@@ -435,6 +438,18 @@ object RustBridge {
     /** Alasan gagal-jujur watchPickup (verbatim Kotlin). */
     @JvmStatic
     external fun nativeApiWatchPickupReason(overlay: Boolean): String
+
+    /** Alasan gagal-jujur watchPickup jalur background (v0.1.88). */
+    @JvmStatic
+    external fun nativeApiWatchPickupReasonBg(): String
+
+    /** Alasan Space mati untuk tugas visible:false (v0.1.88). */
+    @JvmStatic
+    external fun nativeApiSpaceColdReason(): String
+
+    /** Space hangat = proses hidup + detak live < 30 dtk (v0.1.88). */
+    @JvmStatic
+    external fun nativeApiSpaceIsWarm(processAlive: Boolean, lastAliveMs: Long, nowMs: Long): Boolean
 
     /** WatchPickup gagal bila status masih "queued" dengan timestamp yang sama. */
     @JvmStatic
@@ -1521,10 +1536,10 @@ object RustBridge {
     external fun nativeApiShedFallbackJson(state: String, slot: Int): String?
 
     @JvmStatic
-    external fun nativeApiQueuedFallbackJson(name: String, slot: Int, visible: Boolean, overlay: Boolean, keyRecording: Boolean, visibleNote: String, extraInner: String): String?
+    external fun nativeApiQueuedFallbackJson(name: String, slot: Int, visible: Boolean, overlay: Boolean, keyRecording: Boolean, visibleNote: String, extraInner: String, background: Boolean): String?
 
     @JvmStatic
-    external fun nativeApiLaunchFallbackJson(name: String, slot: Int, visible: Boolean, overlay: Boolean, key: String, url: String, hiddenNote: String): String?
+    external fun nativeApiLaunchFallbackJson(name: String, slot: Int, visible: Boolean, overlay: Boolean, key: String, url: String, hiddenNote: String, background: Boolean): String?
 
     @JvmStatic
     external fun nativeApiPageAgeFields(updatedMs: Long, nowMs: Long): String?
