@@ -1430,7 +1430,7 @@ mod tests {
         let base = temp_root();
         let root = base.join("SenzSpace");
         let files_dir = base.join("filesDir");
-        file_store::ensure(&root);
+        file_store::ensure_visible(&root, &["space1".to_string()]);
         std::fs::create_dir_all(&files_dir).unwrap();
         std::fs::write(root.join("space1").join("baru.txt"), b"isi").unwrap();
         std::fs::write(file_store::live_thumb_file(&root, "space1"), b"jpg").unwrap();
@@ -1578,7 +1578,7 @@ mod tests {
     fn validator_prompt() {
         let base = temp_root();
         let root = base.join("SenzSpace");
-        file_store::ensure(&root);
+        file_store::ensure_visible(&root, &["space1".to_string()]);
         std::fs::write(root.join("_inbox").join("lamp.pdf"), b"x").unwrap();
         let v = parse_envelope(&validate_prompt(
             r#"{"slot":1,"text":"halo","files":["lamp.pdf"]}"#,
@@ -1676,7 +1676,7 @@ mod tests {
     fn validator_studio_dan_navigate() {
         let base = temp_root();
         let root = base.join("SenzSpace");
-        file_store::ensure(&root);
+        file_store::ensure_visible(&root, &["space1".to_string()]);
         std::fs::write(root.join("_inbox").join("vid.mp4"), b"x").unwrap();
         let v = parse_envelope(&validate_studio(
             r#"{"slot":9,"action":"dashboard"}"#,
@@ -1773,7 +1773,7 @@ mod tests {
         assert_eq!(v["size"], 42);
         let base = temp_root();
         let root = base.join("SenzSpace");
-        file_store::ensure(&root);
+        file_store::ensure_visible(&root, &["space1".to_string()]);
         std::fs::write(root.join("space1").join("asal.txt"), b"isi").unwrap();
         // stage copy
         let r = stage_execute(&root, "space1", "asal.txt", false);
@@ -1817,7 +1817,7 @@ mod tests {
     fn files_download_thumb() {
         let base = temp_root();
         let root = base.join("SenzSpace");
-        file_store::ensure(&root);
+        file_store::ensure_visible(&root, &["space1".to_string()]);
         std::fs::write(root.join("_inbox").join("b.txt"), b"22").unwrap();
         std::fs::write(root.join("_inbox").join("a.txt"), b"1").unwrap();
         std::fs::create_dir(root.join("_inbox").join("Sub")).unwrap();
@@ -1894,7 +1894,7 @@ mod tests {
         assert_eq!(v["visible"], false);
         let base = temp_root();
         let root = base.join("SenzSpace");
-        file_store::ensure(&root);
+        file_store::ensure_visible(&root, &["space1".to_string()]);
         std::fs::write(root.join("_inbox").join("lamp.pdf"), b"x").unwrap();
         std::fs::write(root.join("_inbox").join("vid.mp4"), b"x").unwrap();
         let v = parse_envelope(&validate_prompt(

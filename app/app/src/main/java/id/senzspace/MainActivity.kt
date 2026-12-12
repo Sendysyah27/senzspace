@@ -515,7 +515,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val hint = TextView(this).apply {
-            text = "${SpaceRegistry.load(this@MainActivity).size}/10"
+            text = "${SpaceRegistry.load(this@MainActivity).size}/${SpaceRegistry.MAX_SPACES}"
             textSize = 12f
             setTextColor(Color.parseColor("#8A94A6"))
         }

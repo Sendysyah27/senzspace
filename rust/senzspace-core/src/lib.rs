@@ -402,13 +402,24 @@ fn get_string_nullable(env: &mut JNIEnv, s: &JString) -> Option<String> {
     }
 }
 
-/// JNI: `RustBridge.nativeFsFolders()` — JSON array folder kerja.
+/// Parse JSON array suffix terdaftar dari Kotlin; gagal -> kosong
+/// (hanya folder bersama yang tampil/dibuat — aman).
+fn parse_suffixes(json: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(json).unwrap_or_default()
+}
+
+/// JNI: `RustBridge.nativeFsFolders(suffixesJson)` — JSON array folder
+/// yang ditampilkan (Space terdaftar + bersama).
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsFolders(
     mut env: JNIEnv,
     _class: JClass,
+    suffixes_json: JString,
 ) -> jstring {
-    let folders = file_store::folders();
+    let suffixes = get_string(&mut env, &suffixes_json)
+        .map(|s| parse_suffixes(&s))
+        .unwrap_or_default();
+    let folders = file_store::visible_folders(&suffixes);
     let json = serde_json::to_string(&folders).unwrap_or_else(|_| "[]".to_string());
     new_jstring(&mut env, &json)
 }
@@ -428,17 +439,22 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsFolderDir(
     new_jstring(&mut env, &p.to_string_lossy())
 }
 
-/// JNI: `RustBridge.nativeFsEnsure(root)` — buat semua folder kerja.
+/// JNI: `RustBridge.nativeFsEnsure(root, suffixesJson)` — buat folder
+/// Space terdaftar + bersama saja.
 #[no_mangle]
 pub extern "system" fn Java_id_senzspace_RustBridge_nativeFsEnsure(
     mut env: JNIEnv,
     _class: JClass,
     root: JString,
+    suffixes_json: JString,
 ) {
     let Some(root) = get_string(&mut env, &root) else {
         return;
     };
-    file_store::ensure(Path::new(&root));
+    let suffixes = get_string(&mut env, &suffixes_json)
+        .map(|s| parse_suffixes(&s))
+        .unwrap_or_default();
+    file_store::ensure_visible(Path::new(&root), &suffixes);
 }
 
 /// JNI: `RustBridge.nativeFsListFiles(root, key)` — JSON array FileMeta

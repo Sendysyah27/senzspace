@@ -94,9 +94,42 @@ object FileStore {
         }
     }
 
+    /** Suffix Space terdaftar (registry = sumber kebenaran tampilan). */
+    private fun registeredSuffixes(ctx: Context): List<String> =
+        SpaceRegistry.load(ctx).map { SpaceRegistry.suffixForSlot(it.slot) }
+
+    /** Folder yang ditampilkan: Space terdaftar + folder bersama
+     *  (kunci `_…`). Space belum dibuat/dihapus tidak ditampilkan.
+     *  Nama folder Space mengikuti nama di registry. Filter
+     *  diputuskan Rust (file_store::visible_folders); fallback
+     *  filter yang sama atas FOLDERS bila native gagal. */
+    fun visibleFolders(ctx: Context): List<Folder> {
+        val entries = SpaceRegistry.load(ctx)
+        val suffixes = entries.map { SpaceRegistry.suffixForSlot(it.slot) }
+        val nameBySuffix = entries.associate {
+            SpaceRegistry.suffixForSlot(it.slot) to it.name
+        }
+        val base = try {
+            val json = RustBridge.nativeFsFolders(JSONArray(suffixes).toString())
+            val arr = JSONArray(json)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                Folder(o.getString("key"), o.getString("name"), o.getString("color"))
+            }
+        } catch (_: Throwable) {
+            FOLDERS.filter { it.key.startsWith("_") || it.key in suffixes }
+        }
+        return base.map { f ->
+            nameBySuffix[f.key]?.let { f.copy(name = it) } ?: f
+        }
+    }
+
     fun ensure(ctx: Context) {
         try {
-            RustBridge.nativeFsEnsure(rootDir(ctx).absolutePath)
+            RustBridge.nativeFsEnsure(
+                rootDir(ctx).absolutePath,
+                JSONArray(registeredSuffixes(ctx)).toString()
+            )
             return
         } catch (_: Throwable) {
         }

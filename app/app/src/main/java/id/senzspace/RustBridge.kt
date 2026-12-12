@@ -108,17 +108,19 @@ object RustBridge {
     // Semua fungsi mengembalikan path sebagai string absolut / JSON.
     // null = operasi gagal / tidak valid (pemanggil pakai default aman).
 
-    /** JSON array folder kerja [{key,name,color}] (16 entri). */
+    /** JSON array folder yang ditampilkan [{key,name,color}]:
+     *  Space terdaftar (suffixesJson = JSON array suffix registry)
+     *  + folder bersama. */
     @JvmStatic
-    external fun nativeFsFolders(): String
+    external fun nativeFsFolders(suffixesJson: String): String
 
     /** Path absolut folder kerja per kunci (kunci tidak valid -> ".../invalid-key"). */
     @JvmStatic
     external fun nativeFsFolderDir(root: String, key: String): String
 
-    /** Buat semua folder kerja bila belum ada. */
+    /** Buat folder Space terdaftar + bersama bila belum ada. */
     @JvmStatic
-    external fun nativeFsEnsure(root: String)
+    external fun nativeFsEnsure(root: String, suffixesJson: String)
 
     /** JSON array FileMeta [{name,dir,size,modified}] — file saja, terbaru dulu. */
     @JvmStatic

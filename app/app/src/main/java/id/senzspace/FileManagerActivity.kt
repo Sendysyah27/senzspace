@@ -526,7 +526,7 @@ class FileManagerActivity : AppCompatActivity() {
     // ---------- Daftar folder tingkat atas ----------
 
     private fun renderFolders() {
-        for (folder in FileStore.FOLDERS) {
+        for (folder in FileStore.visibleFolders(this)) {
             val displayName = SpaceRegistry.findBySuffix(this, folder.key)?.name
                 ?: folder.name
             val count = FileStore.count(this, folder.key)
@@ -1099,7 +1099,7 @@ class FileManagerActivity : AppCompatActivity() {
     }
 
     private fun showMoveDialog(entries: List<File>) {
-        val dests = FileStore.FOLDERS
+        val dests = FileStore.visibleFolders(this)
         val names = dests.map { it.name }.toTypedArray()
         // Fase 6: judul dialog diputuskan Rust (ui_files::move_title).
         val title = try {

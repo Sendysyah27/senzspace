@@ -91,6 +91,23 @@ pub fn folder_by_key(key: &str) -> Option<Folder> {
     folders().into_iter().find(|f| f.key == key)
 }
 
+/// Folder bersama (selalu ada, bukan milik Space): kunci berawalan `_`
+/// (_inbox, _arsip, _log-crash, _log-blob, _log-api, _live).
+pub fn is_shared_key(key: &str) -> bool {
+    key.starts_with('_')
+}
+
+/// Folder yang DITAMPILKAN: folder Space terdaftar (suffix ada di
+/// registry) + folder bersama. Registry satu-satunya sumber kebenaran
+/// tampilan — Space yang belum dibuat/dihapus tidak ditampilkan.
+/// `folders()` penuh tetap untuk validasi API (permisif).
+pub fn visible_folders(registered_suffixes: &[String]) -> Vec<Folder> {
+    folders()
+        .into_iter()
+        .filter(|f| is_shared_key(&f.key) || registered_suffixes.iter().any(|s| s == &f.key))
+        .collect()
+}
+
 /// Metadata satu entri file (untuk JSON ke Kotlin).
 #[derive(Debug, Clone, Serialize)]
 pub struct FileMeta {
@@ -263,9 +280,12 @@ pub fn snap_stuck_file(root: &Path, suffix: &str) -> PathBuf {
     live_dir(root).join(format!("{}-snapstuck.txt", suffix))
 }
 
-/// Buat semua folder bila belum ada.
-pub fn ensure(root: &Path) {
-    for f in folders() {
+/// Buat folder yang ditampilkan (Space terdaftar + bersama) bila
+/// belum ada. Folder Space tak terdaftar TIDAK dibuatkan; yang sudah
+/// ada di disk (sisa Space dihapus) tidak disentuh — tampil lagi
+/// beserta isinya bila Space dibuat lagi di slot yang sama.
+pub fn ensure_visible(root: &Path, registered_suffixes: &[String]) {
+    for f in visible_folders(registered_suffixes) {
         let _ = std::fs::create_dir_all(folder_dir(root, &f.key));
     }
     let _ = std::fs::create_dir_all(live_dir(root));
@@ -805,6 +825,50 @@ mod tests {
     }
 
     #[test]
+    fn visible_folders_hanya_terdaftar_dan_bersama() {
+        // Registry kosong: hanya 6 folder bersama.
+        let v = visible_folders(&[]);
+        assert_eq!(v.len(), 6);
+        assert!(v.iter().all(|f| is_shared_key(&f.key)));
+        // Terdaftar space1 + aistudio + space30: tampil, urutan katalog.
+        let reg = vec![
+            "space30".to_string(),
+            "space1".to_string(),
+            "aistudio".to_string(),
+        ];
+        let v = visible_folders(&reg);
+        let keys: Vec<&str> = v.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "space1", "aistudio", "space30", "_inbox", "_arsip",
+                "_log-crash", "_log-blob", "_log-api", "_live"
+            ]
+        );
+        // Space tak terdaftar tidak tampil.
+        assert!(!keys.contains(&"space9"));
+        assert!(!keys.contains(&"space11"));
+    }
+
+    #[test]
+    fn ensure_visible_tidak_membuat_folder_tak_terdaftar() {
+        let root = temp_root();
+        // Sisa folder Space dihapus + isinya: tidak disentuh.
+        std::fs::create_dir_all(root.join("space9")).unwrap();
+        std::fs::write(root.join("space9").join("lama.txt"), b"x").unwrap();
+        ensure_visible(&root, &["space1".to_string()]);
+        assert!(root.join("space1").is_dir());
+        assert!(root.join("_inbox").is_dir());
+        assert!(root.join("_live").is_dir());
+        // Tak terdaftar + belum ada: tidak dibuatkan.
+        assert!(!root.join("space11").exists());
+        assert!(!root.join("space30").exists());
+        // Sisa lama utuh.
+        assert!(root.join("space9").join("lama.txt").exists());
+        cleanup(&root);
+    }
+
+    #[test]
     fn resolve_under_root_menolak_traversal() {
         let root = temp_root();
         std::fs::create_dir_all(&root).unwrap();
@@ -896,7 +960,7 @@ mod tests {
     #[test]
     fn copy_move_rename_delete_newfolder() {
         let root = temp_root();
-        ensure(&root);
+        ensure_visible(&root, &[]);
         let src = root.join("_inbox").join("asal.txt");
         std::fs::write(&src, b"isi").unwrap();
         // copy
@@ -929,7 +993,7 @@ mod tests {
     #[test]
     fn list_files_dan_entries_urutan() {
         let root = temp_root();
-        ensure(&root);
+        ensure_visible(&root, &["space1".to_string()]);
         let dir = root.join("space1");
         std::fs::write(dir.join("b.txt"), b"1").unwrap();
         std::fs::write(dir.join("a.txt"), b"2").unwrap();
