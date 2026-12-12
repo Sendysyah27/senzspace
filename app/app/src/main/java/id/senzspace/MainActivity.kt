@@ -21,7 +21,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.card.MaterialCardView
 
 // Dashboard — Beranda Multi Live (Figma "01 — Beranda · Multi Live").
 // Mode "Multi Live" (default): grid 2 kolom, tiap tile menampilkan
@@ -534,15 +533,13 @@ class MainActivity : AppCompatActivity() {
     // ---------- Panel Dashboard (status + runtime Space aktif) ----------
 
     private fun summaryCard(label: String): TextView {
-        val card = MaterialCardView(this).apply {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             ).apply { setMargins(dp(4), 0, dp(4), 0) }
-            radius = dp(20).toFloat()
-            strokeWidth = dp(1)
-            setStrokeColor(Color.WHITE)
-            setCardBackgroundColor(Color.parseColor("#D9FFFFFF"))
-            cardElevation = dp(2).toFloat()
+            background = UiKit.glassCardBg(this@MainActivity, 20)
+            elevation = dp(2).toFloat()
         }
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -795,23 +792,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun card(): MaterialCardView {
-        return MaterialCardView(this).apply {
+    // Satu permukaan kaca: kartu material transparan menggambar
+    // kotak putih di dalam — cacat tampilan laporan Sendy 13 Des.
+    private fun card(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
-            radius = dp(22).toFloat()
-            strokeWidth = dp(1)
-            setStrokeColor(Color.WHITE)
-            setCardBackgroundColor(Color.parseColor("#D9FFFFFF"))
-            cardElevation = dp(2).toFloat()
+            background = UiKit.glassCardBg(this@MainActivity, 22)
+            elevation = dp(2).toFloat()
             isClickable = true
             isFocusable = true
         }
     }
 
-    private fun spaceCard(entry: SpaceRegistry.SpaceEntry): MaterialCardView {
+    private fun spaceCard(entry: SpaceRegistry.SpaceEntry): LinearLayout {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -861,7 +858,7 @@ class MainActivity : AppCompatActivity() {
         return c
     }
 
-    private fun addSpaceCard(spaceCount: Int): MaterialCardView {
+    private fun addSpaceCard(spaceCount: Int): LinearLayout {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -922,14 +919,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun liveTile(entry: SpaceRegistry.SpaceEntry): MaterialCardView {
-        val card = MaterialCardView(this).apply {
+    private fun liveTile(entry: SpaceRegistry.SpaceEntry): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = tileLayoutParams()
-            radius = dp(20).toFloat()
-            strokeWidth = dp(1)
-            setStrokeColor(Color.WHITE)
-            setCardBackgroundColor(Color.parseColor("#D9FFFFFF"))
-            cardElevation = dp(2).toFloat()
+            background = UiKit.glassCardBg(this@MainActivity, 20)
+            elevation = dp(2).toFloat()
             isClickable = true
             isFocusable = true
         }
