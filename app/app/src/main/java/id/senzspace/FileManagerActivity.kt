@@ -1,9 +1,10 @@
 package id.senzspace
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -130,26 +131,32 @@ class FileManagerActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#0B1220"))
+            setBackgroundColor(Color.parseColor(UiKit.BG))
         }
 
-        // App bar
+        // App bar kaca terang, judul + subjudul rata tengah.
         val appBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(6))
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = UiKit.glassBarBg(this@FileManagerActivity, 0)
+            elevation = dp(2).toFloat()
+            setPadding(dp(16), dp(12), dp(16), dp(10))
         }
         appBar.addView(TextView(this).apply {
             text = "File Manager"
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            gravity = Gravity.CENTER
         })
         appBar.addView(TextView(this).apply {
             // v0.1.56: mode pilih — judul menjelaskan tugasnya.
             text = if (pickMode) "Ketuk file untuk dilampirkan • salinan masuk _Inbox"
             else "Folder per Space • pindah antar-Space"
             textSize = 11.5f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, 0)
         })
         root.addView(appBar)
 
@@ -165,7 +172,7 @@ class FileManagerActivity : AppCompatActivity() {
         backBtn = android.widget.ImageButton(this).apply {
             setImageResource(R.drawable.ic_chevron_left)
             imageTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor("#5B5BD6")
+                Color.parseColor(UiKit.ACCENT)
             )
             setBackgroundResource(android.R.drawable.list_selector_background)
             layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
@@ -175,7 +182,7 @@ class FileManagerActivity : AppCompatActivity() {
         backBtn.setOnClickListener { goUp() }
         crumbBar = TextView(this).apply {
             textSize = 13f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         crumbRow.addView(backBtn)
@@ -191,8 +198,8 @@ class FileManagerActivity : AppCompatActivity() {
         searchBox = EditText(this).apply {
             hint = "Cari file…"
             textSize = 13f
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setHintTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setHintTextColor(Color.parseColor(UiKit.MUTED))
             // v0.1.32: sudut membulat (radius 12dp).
             setBackgroundResource(R.drawable.chip_rounded)
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -211,7 +218,7 @@ class FileManagerActivity : AppCompatActivity() {
             text = sortLabel()
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setBackgroundResource(R.drawable.chip_rounded)
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
@@ -221,7 +228,7 @@ class FileManagerActivity : AppCompatActivity() {
             text = "+ Folder"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.WHITE)
             setBackgroundResource(R.drawable.btn_primary)
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
@@ -232,7 +239,7 @@ class FileManagerActivity : AppCompatActivity() {
             text = if (viewMode == "grid") "Daftar" else "Grid"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setBackgroundResource(R.drawable.chip_rounded)
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
@@ -327,7 +334,7 @@ class FileManagerActivity : AppCompatActivity() {
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, dp(8), dp(12))
+            setPadding(dp(16), dp(8), dp(16), dp(16))
         }
         scroll.addView(content)
         root.addView(scroll)
@@ -338,40 +345,43 @@ class FileManagerActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            setBackgroundColor(Color.parseColor("#16233A"))
+            background = UiKit.glassBarBg(this@FileManagerActivity, 0)
+            elevation = dp(4).toFloat()
             visibility = View.GONE
         }
         actionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         actionCount = TextView(this).apply {
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding(dp(8), 0, dp(8), 0)
         }
         actionBar.addView(actionCount)
-        for ((label, color, fn) in listOf(
+        // Chip aksi terang: primer biru iOS, netral abu terang,
+        // Hapus merah iOS. Pasangan (latar, teks).
+        for ((label, colors, fn) in listOf(
             // v0.1.31: Pindah/Salin jadi clipboard (Potong/Salin) —
             // tempel di folder tujuan lewat tombol Tempel di toolbar.
-            Triple("Potong", "#5B5BD6", { cutSelected() }),
-            Triple("Salin", "#0EA5A5", { copySelected() }),
-            Triple("Ekspor", "#0EA5A5", { exportSelected() }),
-            Triple("Bagikan", "#24344D", { shareFiles(selected.toList()) }),
-            Triple("ZIP", "#0EA5A5", { zipSelected() }),
-            Triple("Hapus", "#7F1D1D", { deleteSelected() }),
-            Triple("Pilih semua", "#24344D", { selectAll() }),
-            Triple("Balik pilihan", "#24344D", { invertSelection() }),
-            Triple("Batal", "#24344D", { clearSelection() })
+            Triple("Potong", UiKit.ACCENT to "#FFFFFF", { cutSelected() }),
+            Triple("Salin", "#0EA5A5" to "#FFFFFF", { copySelected() }),
+            Triple("Ekspor", "#0EA5A5" to "#FFFFFF", { exportSelected() }),
+            Triple("Bagikan", "#EDEDF2" to UiKit.TEXT, { shareFiles(selected.toList()) }),
+            Triple("ZIP", "#0EA5A5" to "#FFFFFF", { zipSelected() }),
+            Triple("Hapus", UiKit.RED to "#FFFFFF", { deleteSelected() }),
+            Triple("Pilih semua", "#EDEDF2" to UiKit.TEXT, { selectAll() }),
+            Triple("Balik pilihan", "#EDEDF2" to UiKit.TEXT, { invertSelection() }),
+            Triple("Batal", "#EDEDF2" to UiKit.TEXT, { clearSelection() })
         )) {
             actionBar.addView(TextView(this).apply {
                 text = label
                 textSize = 13f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor(color))
+                setTextColor(Color.parseColor(colors.second))
+                background = UiKit.roundedBg(colors.first, 14, this@FileManagerActivity)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -525,8 +535,39 @@ class FileManagerActivity : AppCompatActivity() {
 
     // ---------- Daftar folder tingkat atas ----------
 
+    /** Avatar folder: Space terdaftar memakai ikon Space-nya
+     *  (clay terpilih / lingkaran warna + inisial); folder bersama
+     *  memakai ikon folder vektor tint warna folder di chip terang. */
+    private fun folderAvatar(folder: FileStore.Folder, sizeDp: Int = 40): View {
+        val entry = SpaceRegistry.findBySuffix(this, folder.key)
+        if (entry != null) return SpaceIcon.avatar(this, entry, sizeDp)
+        val box = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+            background = UiKit.roundedBg("#EDEDF2", 12, this@FileManagerActivity)
+        }
+        box.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_nav_folder)
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(folder.color)
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+        })
+        return box
+    }
+
     private fun renderFolders() {
-        for (folder in FileStore.visibleFolders(this)) {
+        // Kelompok gaya iOS: satu kartu kaca, baris dipisah separator.
+        // Aturan tampilan tetap: hanya folder Space terdaftar +
+        // folder bersama (FileStore.visibleFolders).
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.glassCardBg(this@FileManagerActivity)
+            elevation = dp(1).toFloat()
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val folders = FileStore.visibleFolders(this)
+        for ((index, folder) in folders.withIndex()) {
             val displayName = SpaceRegistry.findBySuffix(this, folder.key)?.name
                 ?: folder.name
             val count = FileStore.count(this, folder.key)
@@ -537,47 +578,42 @@ class FileManagerActivity : AppCompatActivity() {
                 minimumHeight = dp(56)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
             }
-            // Ikon folder vektor (v0.1.13) — tint warna Space-nya,
-            // menggantikan titik "●" (dua elemen jadi satu).
-            row.addView(android.widget.ImageView(this).apply {
-                setImageResource(R.drawable.ic_nav_folder)
-                imageTintList = android.content.res.ColorStateList.valueOf(
-                    Color.parseColor(folder.color)
-                )
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
-                    rightMargin = dp(12)
-                }
-            })
+            row.addView(folderAvatar(folder))
             row.addView(TextView(this).apply {
                 text = displayName
                 textSize = 15f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#E8ECF4"))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setTextColor(Color.parseColor(UiKit.TEXT))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { leftMargin = dp(12) }
             })
             row.addView(TextView(this).apply {
                 text = if (count == 0) "kosong" else "$count file • ${FileStore.formatSize(bytes)}"
                 textSize = 12f
-                setTextColor(Color.parseColor("#8A94A6"))
+                setTextColor(Color.parseColor(UiKit.MUTED))
             })
             row.addView(TextView(this).apply {
                 text = "  ›"
                 textSize = 18f
-                setTextColor(Color.parseColor("#8A94A6"))
+                setTextColor(Color.parseColor(UiKit.MUTED))
             })
             row.setOnClickListener {
                 pathStack.addLast(FileStore.folderDir(this, folder.key))
                 render()
             }
-            content.addView(row)
-            content.addView(divider())
+            card.addView(row)
+            if (index < folders.size - 1) card.addView(divider())
         }
+        content.addView(card)
         content.addView(TextView(this).apply {
             text = "File unduhan dari tiap Space masuk ke folder Space-nya. " +
                 "Pindah file ke _Inbox-Bersama supaya bisa dipakai Space lain. " +
                 "Tombol Ekspor menyalin file ke folder Download/SenzSpace di HP."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(dp(8), dp(16), dp(8), 0)
         })
     }
@@ -586,8 +622,8 @@ class FileManagerActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(1)
-        ).apply { leftMargin = dp(12); rightMargin = dp(12) }
-        setBackgroundColor(Color.parseColor("#16233A"))
+        ).apply { leftMargin = dp(64); rightMargin = dp(12) }
+        setBackgroundColor(Color.parseColor(UiKit.SEPARATOR))
     }
 
     // ---------- Isi folder (subfolder + file) ----------
@@ -626,7 +662,8 @@ class FileManagerActivity : AppCompatActivity() {
                 text = if (query.isNotBlank()) "Tidak ada file bernama \"$query\"."
                     else "Folder kosong — file unduhan dari Space akan muncul di sini."
                 textSize = 13f
-                setTextColor(Color.parseColor("#8A94A6"))
+                setTextColor(Color.parseColor(UiKit.MUTED))
+                gravity = Gravity.CENTER
                 setPadding(dp(8), dp(24), dp(8), 0)
             })
             return
@@ -635,7 +672,18 @@ class FileManagerActivity : AppCompatActivity() {
             renderEntriesGrid(entries)
             return
         }
-        for (entry in entries) content.addView(entryRow(entry))
+        // Daftar berkelompok satu kartu kaca, separator antar baris.
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.glassCardBg(this@FileManagerActivity)
+            elevation = dp(1).toFloat()
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        for ((index, entry) in entries.withIndex()) {
+            card.addView(entryRow(entry))
+            if (index < entries.size - 1) card.addView(divider())
+        }
+        content.addView(card)
     }
 
     /** v0.1.31: tampilan grid 3 kolom (ikon besar + nama) — ala
@@ -668,18 +716,27 @@ class FileManagerActivity : AppCompatActivity() {
                 )
                 setMargins(dp(4), dp(4), dp(4), dp(4))
             }
-            if (isSelected) setBackgroundColor(Color.parseColor("#1B2A44"))
+            background = if (isSelected) {
+                android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#1F007AFF"))
+                    setStroke(dp(2), Color.parseColor(UiKit.ACCENT))
+                    cornerRadius = dp(18).toFloat()
+                }
+            } else {
+                UiKit.glassCardBg(this@FileManagerActivity, 18)
+            }
+            elevation = dp(1).toFloat()
         }
         cell.addView(android.widget.ImageView(this).apply {
             if (isFolder) {
                 setImageResource(R.drawable.ic_nav_folder)
                 imageTintList = android.content.res.ColorStateList.valueOf(
-                    Color.parseColor("#E5B567")
+                    Color.parseColor(UiKit.AMBER)
                 )
             } else {
                 setImageResource(FileStore.iconResFor(entry))
                 imageTintList = android.content.res.ColorStateList.valueOf(
-                    Color.parseColor("#8A94A6")
+                    Color.parseColor(UiKit.MUTED)
                 )
             }
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
@@ -687,7 +744,7 @@ class FileManagerActivity : AppCompatActivity() {
         cell.addView(TextView(this).apply {
             text = entry.name
             textSize = 12f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             gravity = Gravity.CENTER
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -724,25 +781,27 @@ class FileManagerActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(56)
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            if (isSelected) setBackgroundColor(Color.parseColor("#1B2A44"))
+            if (isSelected) {
+                background = UiKit.roundedBg("#1F007AFF", 16, this@FileManagerActivity)
+            }
         }
         // Ikon tipe 40dp — vektor garis minimalis (v0.1.13), bukan emoji.
         val iconBox = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-            setBackgroundColor(Color.parseColor("#1B2A44"))
+            background = UiKit.roundedBg("#EDEDF2", 12, this@FileManagerActivity)
         }
         iconBox.addView(android.widget.ImageView(this).apply {
             if (isFolder) {
                 setImageResource(R.drawable.ic_nav_folder)
                 // Subfolder: kuning folder klasik.
                 imageTintList = android.content.res.ColorStateList.valueOf(
-                    Color.parseColor("#E5B567")
+                    Color.parseColor(UiKit.AMBER)
                 )
             } else {
                 setImageResource(FileStore.iconResFor(entry))
                 imageTintList = android.content.res.ColorStateList.valueOf(
-                    Color.parseColor("#8A94A6")
+                    Color.parseColor(UiKit.MUTED)
                 )
             }
             layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
@@ -757,7 +816,7 @@ class FileManagerActivity : AppCompatActivity() {
         texts.addView(TextView(this).apply {
             text = entry.name
             textSize = 15f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
@@ -769,7 +828,7 @@ class FileManagerActivity : AppCompatActivity() {
                 "${FileStore.formatSize(entry.length())}  •  ${FileStore.formatDate(entry.lastModified())}"
             }
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
         })
         row.addView(texts)
         // Kanan: ceklis (mode pilih) atau tombol menu
@@ -780,7 +839,7 @@ class FileManagerActivity : AppCompatActivity() {
                     if (isSelected) R.drawable.ic_check_circle else R.drawable.ic_circle
                 )
                 imageTintList = android.content.res.ColorStateList.valueOf(
-                    Color.parseColor(if (isSelected) "#5B5BD6" else "#8A94A6")
+                    Color.parseColor(if (isSelected) UiKit.ACCENT else UiKit.MUTED)
                 )
                 layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
                 setPadding(dp(8), 0, dp(4), 0)
@@ -791,7 +850,7 @@ class FileManagerActivity : AppCompatActivity() {
             val more = android.widget.ImageView(this).apply {
                 setImageResource(R.drawable.ic_more_vertical)
                 imageTintList = android.content.res.ColorStateList.valueOf(
-                    Color.parseColor("#8A94A6")
+                    Color.parseColor(UiKit.MUTED)
                 )
                 layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
                 scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
@@ -1098,29 +1157,158 @@ class FileManagerActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Dialog kartu kaca (judul rata tengah + blur) ----------
+
+    private fun glassDialog(
+        title: String,
+        subtitle: String? = null
+    ): Pair<Dialog, LinearLayout> {
+        val dialog = Dialog(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.glassBarBg(this@FileManagerActivity, 26)
+            setPadding(dp(20), dp(20), dp(20), dp(12))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        root.addView(UiKit.centeredHeader(this, title, subtitle))
+        dialog.setContentView(root)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        UiKit.applyDialogGlassBlur(dialog)
+        return dialog to root
+    }
+
+    /** Baris tombol dialog gaya iOS: Batal | aksi (aksen/merah). */
+    private fun dialogButtons(
+        dialog: Dialog,
+        positive: String,
+        positiveColor: String = UiKit.ACCENT,
+        onPositive: () -> Unit
+    ): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        box.addView(UiKit.separator(this))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(TextView(this).apply {
+            text = "Batal"
+            textSize = 15f
+            setTextColor(Color.parseColor(UiKit.MUTED))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setOnClickListener { dialog.dismiss() }
+        })
+        row.addView(TextView(this).apply {
+            text = positive
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(positiveColor))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setOnClickListener {
+                dialog.dismiss()
+                onPositive()
+            }
+        })
+        box.addView(row)
+        return box
+    }
+
+    private fun dialogInput(hintText: String?, initial: String?): EditText =
+        EditText(this).apply {
+            if (hintText != null) hint = hintText
+            if (initial != null) {
+                setText(initial)
+                setSelection(initial.length)
+            }
+            textSize = 16f
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setHintTextColor(Color.parseColor(UiKit.MUTED))
+            background = UiKit.roundedBg("#EDEDF2", 12, this@FileManagerActivity)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+
     private fun showMoveDialog(entries: List<File>) {
         val dests = FileStore.visibleFolders(this)
-        val names = dests.map { it.name }.toTypedArray()
         // Fase 6: judul dialog diputuskan Rust (ui_files::move_title).
         val title = try {
             RustBridge.nativeUiFilesMoveTitle(entries.size.toLong())
         } catch (t: Throwable) {
             "Pindah ${entries.size} item ke…"
         }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setItems(names) { _, which ->
-                val dest = dests[which]
+        val (dialog, root) = glassDialog(title)
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        for ((index, dest) in dests.withIndex()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(52)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+            }
+            // Avatar ikon Space (utang 2A) / ikon folder bersama.
+            row.addView(folderAvatar(dest))
+            row.addView(TextView(this).apply {
+                text = dest.name
+                textSize = 15f
+                setTextColor(Color.parseColor(UiKit.TEXT))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { leftMargin = dp(12) }
+            })
+            row.setOnClickListener {
                 var ok = 0
                 for (e in entries) {
                     if (e.parentFile == FileStore.folderDir(this, dest.key)) continue
                     if (FileStore.move(this, e, dest.key) != null) ok++
                 }
                 Toast.makeText(this, "$ok item dipindah ke ${dest.name}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
                 clearSelection()
             }
-            .setNegativeButton("Batal", null)
-            .show()
+            list.addView(row)
+            if (index < dests.size - 1) list.addView(divider())
+        }
+        root.addView(ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            addView(list)
+        })
+        root.addView(TextView(this).apply {
+            text = "Batal"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(8))
+            setOnClickListener { dialog.dismiss() }
+        })
+        dialog.show()
     }
 
     // ---------- Clipboard ala MiXplorer (v0.1.31) ----------
@@ -1313,19 +1501,18 @@ class FileManagerActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             "Hapus ${entries.size} item?"
         }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage("Dihapus permanen dari HP (folder beserta isinya).")
-            .setPositiveButton("Hapus") { _, _ ->
-                var ok = 0
-                for (e in entries) {
-                    if (FileStore.delete(this, e)) ok++
-                }
-                Toast.makeText(this, "$ok item dihapus", Toast.LENGTH_SHORT).show()
-                clearSelection()
+        val (dialog, root) = glassDialog(
+            title, "Dihapus permanen dari HP (folder beserta isinya)."
+        )
+        root.addView(dialogButtons(dialog, "Hapus", UiKit.RED) {
+            var ok = 0
+            for (e in entries) {
+                if (FileStore.delete(this, e)) ok++
             }
-            .setNegativeButton("Batal", null)
-            .show()
+            Toast.makeText(this, "$ok item dihapus", Toast.LENGTH_SHORT).show()
+            clearSelection()
+        })
+        dialog.show()
     }
 
     private fun deleteSelected() {
@@ -1334,57 +1521,44 @@ class FileManagerActivity : AppCompatActivity() {
     }
 
     private fun showRenameDialog(entry: File) {
-        val input = EditText(this).apply {
-            setText(entry.name)
-            setSelection(entry.name.length)
-            textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Ganti nama")
-            .setView(input)
-            .setPositiveButton("Simpan") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isEmpty()) return@setPositiveButton
-                if (FileStore.rename(this, entry, name) != null) {
-                    Toast.makeText(this, "Nama diganti", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Gagal mengganti nama", Toast.LENGTH_LONG).show()
-                }
-                render()
+        val (dialog, root) = glassDialog("Ganti nama")
+        val input = dialogInput(null, entry.name)
+        root.addView(input)
+        root.addView(dialogButtons(dialog, "Simpan") {
+            val name = input.text.toString().trim()
+            if (name.isEmpty()) return@dialogButtons
+            if (FileStore.rename(this, entry, name) != null) {
+                Toast.makeText(this, "Nama diganti", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Gagal mengganti nama", Toast.LENGTH_LONG).show()
             }
-            .setNegativeButton("Batal", null)
-            .show()
+            render()
+        })
+        dialog.show()
     }
 
     private fun showNewFolderDialog() {
         val dir = currentDir() ?: return
-        val input = EditText(this).apply {
-            hint = "Nama folder, mis. Episode 37"
-            textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
-        }
         // Fase 6: judul dialog diputuskan Rust (ui_files::new_folder_title).
         val title = try {
             RustBridge.nativeUiFilesNewFolderTitle(dir.name)
         } catch (t: Throwable) {
             "Buat folder di \"${dir.name}\""
         }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(input)
-            .setPositiveButton("Buat") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isEmpty()) return@setPositiveButton
-                if (FileStore.newFolder(this, dir, name) != null) {
-                    Toast.makeText(this, "Folder \"$name\" dibuat", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Gagal — nama sudah ada / tidak valid", Toast.LENGTH_LONG).show()
-                }
-                render()
+        val (dialog, root) = glassDialog(title)
+        val input = dialogInput("Nama folder, mis. Episode 37", null)
+        root.addView(input)
+        root.addView(dialogButtons(dialog, "Buat") {
+            val name = input.text.toString().trim()
+            if (name.isEmpty()) return@dialogButtons
+            if (FileStore.newFolder(this, dir, name) != null) {
+                Toast.makeText(this, "Folder \"$name\" dibuat", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Gagal — nama sudah ada / tidak valid", Toast.LENGTH_LONG).show()
             }
-            .setNegativeButton("Batal", null)
-            .show()
+            render()
+        })
+        dialog.show()
     }
 
     private fun showDetailsDialog(entry: File) {
@@ -1416,11 +1590,23 @@ class FileManagerActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             ""
         }
-        AlertDialog.Builder(this)
-            .setTitle("Detail")
-            .setMessage(message)
-            .setPositiveButton("Tutup", null)
-            .show()
+        val (dialog, root) = glassDialog("Detail")
+        root.addView(TextView(this).apply {
+            text = message
+            textSize = 13f
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setPadding(0, dp(16), 0, 0)
+        })
+        root.addView(TextView(this).apply {
+            text = "Tutup"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(8))
+            setOnClickListener { dialog.dismiss() }
+        })
+        dialog.show()
     }
 
     

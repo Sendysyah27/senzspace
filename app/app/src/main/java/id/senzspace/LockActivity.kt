@@ -57,7 +57,7 @@ class LockActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.parseColor("#0B1220"))
+            setBackgroundColor(Color.parseColor(UiKit.BG))
             setPadding(48, 120, 48, 48)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -78,7 +78,7 @@ class LockActivity : AppCompatActivity() {
         logo.addView(android.widget.ImageView(this).apply {
             setImageResource(R.drawable.ic_lock)
             imageTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor("#E8ECF4")
+                Color.parseColor(UiKit.ACCENT)
             )
             layoutParams = LinearLayout.LayoutParams(
                 (24 * dens).toInt(), (24 * dens).toInt()
@@ -88,30 +88,30 @@ class LockActivity : AppCompatActivity() {
             text = "SenzSpace"
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding((10 * dens).toInt(), 0, 0, 0)
         })
         titleView = TextView(this).apply {
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             gravity = Gravity.CENTER
             setPadding(0, 48, 0, 8)
         }
         subView = TextView(this).apply {
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             gravity = Gravity.CENTER
         }
         dots = TextView(this).apply {
             textSize = 28f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.ACCENT))
             gravity = Gravity.CENTER
             setPadding(0, 48, 0, 32)
         }
         errorView = TextView(this).apply {
             textSize = 13f
-            setTextColor(Color.parseColor("#FF6B6B"))
+            setTextColor(Color.parseColor(UiKit.RED))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 16)
         }
@@ -129,8 +129,15 @@ class LockActivity : AppCompatActivity() {
             val btn = Button(this).apply {
                 text = k
                 textSize = 22f
-                setTextColor(Color.parseColor("#E8ECF4"))
-                setBackgroundColor(Color.parseColor("#16233A"))
+                setTextColor(Color.parseColor(UiKit.TEXT))
+                background = if (k.isEmpty()) {
+                    android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                } else {
+                    UiKit.glassCardBg(this@LockActivity, 20)
+                }
+                elevation = if (k.isEmpty()) 0f else
+                    (2 * resources.displayMetrics.density)
+                stateListAnimator = null
                 minimumHeight = 140
                 layoutParams = GridLayout.LayoutParams().apply {
                     width = 0

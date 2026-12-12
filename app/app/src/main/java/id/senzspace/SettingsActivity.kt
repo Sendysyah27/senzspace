@@ -1,6 +1,8 @@
 package id.senzspace
 
+import android.app.Dialog
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
@@ -113,8 +115,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B1220"))
-            setPadding(40, 48, 40, 48)
+            setBackgroundColor(Color.parseColor(UiKit.BG))
+            setPadding(dp(16), dp(20), dp(16), dp(24))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -124,12 +126,15 @@ class SettingsActivity : AppCompatActivity() {
 
         val title = TextView(this).apply {
             text = "Pengaturan"
-            textSize = 20f
+            textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setPadding(0, 0, 0, 32)
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(16))
         }
         root.addView(title)
+        // Kelompok gaya iOS Settings: judul seksi kecil + kartu kaca.
+        var section = sectionCard(root, "Kunci App")
 
         val lockRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -145,30 +150,30 @@ class SettingsActivity : AppCompatActivity() {
         lockLabel.addView(android.widget.ImageView(this).apply {
             setImageResource(R.drawable.ic_lock)
             imageTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor("#8A94A6")
+                Color.parseColor(UiKit.MUTED)
             )
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
         })
         lockLabel.addView(TextView(this).apply {
             text = "Kunci App (PIN)"
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding(dp(10), 0, 0, 0)
         })
         lockSwitch = Switch(this)
         lockRow.addView(lockLabel)
         lockRow.addView(lockSwitch)
-        root.addView(lockRow)
+        section.addView(lockRow)
 
         val lockHint = TextView(this).apply {
             text = "Kunci aktif sejak MVP (D4) — pengaktifan dipilih kamu. " +
                 "PIN disimpan sebagai hash, bukan teks biasa. " +
                 "Setelah 5× salah, app jeda 30 detik."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 32)
         }
-        root.addView(lockHint)
+        section.addView(lockHint)
 
         changePinBtn = Button(this).apply {
             text = "Ubah PIN"
@@ -186,10 +191,10 @@ class SettingsActivity : AppCompatActivity() {
             intent.putExtra(LockActivity.EXTRA_MODE, LockActivity.MODE_CHANGE)
             lockLauncher.launch(intent)
         }
-        root.addView(changePinBtn)
+        section.addView(changePinBtn)
 
         // ---------- Multi Live ----------
-        root.addView(sectionTitle("Multi Live"))
+        section = sectionCard(root, "Multi Live")
         // Refresh interval
         val intervalRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -199,22 +204,22 @@ class SettingsActivity : AppCompatActivity() {
         intervalRow.addView(TextView(this).apply {
             text = "Refresh Multi Live"
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         intervalValue = TextView(this).apply {
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#5B5BD6"))
+            setTextColor(Color.parseColor(UiKit.ACCENT))
         }
         intervalRow.addView(intervalValue)
         intervalRow.setOnClickListener { showIntervalDialog() }
-        root.addView(intervalRow)
-        root.addView(TextView(this).apply {
+        section.addView(intervalRow)
+        section.addView(TextView(this).apply {
             text = "Seberapa sering tile Beranda mengambil gambar baru dari " +
                 "Space yang berjalan. 2 detik = paling live."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         // Guard anti-kill
@@ -232,26 +237,26 @@ class SettingsActivity : AppCompatActivity() {
         guardLabel.addView(android.widget.ImageView(this).apply {
             setImageResource(R.drawable.ic_shield)
             imageTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor("#8A94A6")
+                Color.parseColor(UiKit.MUTED)
             )
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
         })
         guardLabel.addView(TextView(this).apply {
             text = "Guard anti-kill"
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding(dp(10), 0, 0, 0)
         })
         guardRow.addView(guardLabel)
         guardSwitch = Switch(this)
         guardRow.addView(guardSwitch)
-        root.addView(guardRow)
-        root.addView(TextView(this).apply {
+        section.addView(guardRow)
+        section.addView(TextView(this).apply {
             text = "Tiap Space dijaga service-nya supaya sistem tidak " +
                 "mematikan Space yang lama tidak dibuka. Matikan bila " +
                 "tidak mau ada notifikasi \"Space berjalan\"."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         guardSwitch.setOnCheckedChangeListener { _, checked ->
@@ -275,7 +280,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         // ---------- Baterai ----------
-        root.addView(sectionTitle("Baterai"))
+        section = sectionCard(root, "Baterai")
         val batteryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -284,7 +289,7 @@ class SettingsActivity : AppCompatActivity() {
         batteryRow.addView(TextView(this).apply {
             text = "Jalan di latar"
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         batteryStatus = TextView(this).apply {
@@ -292,13 +297,13 @@ class SettingsActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
         }
         batteryRow.addView(batteryStatus)
-        root.addView(batteryRow)
-        root.addView(TextView(this).apply {
+        section.addView(batteryRow)
+        section.addView(TextView(this).apply {
             text = "Tanpa pengecualian ini, Doze (hemat baterai Android) bisa " +
                 "menidurkan Space walau guard anti-kill hidup. Tap tombol " +
                 "di bawah, lalu pilih \"Izinkan\" di dialog sistem."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         val batteryBtn = Button(this).apply {
@@ -311,23 +316,23 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
         batteryBtn.setOnClickListener { requestBatteryException() }
-        root.addView(batteryBtn)
+        section.addView(batteryBtn)
 
         // ---------- Penyimpanan (v0.1.31) ----------
-        root.addView(sectionTitle("Penyimpanan"))
+        section = sectionCard(root, "Penyimpanan")
         exportPathValue = TextView(this).apply {
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#5B5BD6"))
+            setTextColor(Color.parseColor(UiKit.ACCENT))
             setPadding(0, 0, 0, 8)
         }
-        root.addView(exportPathValue)
-        root.addView(TextView(this).apply {
+        section.addView(exportPathValue)
+        section.addView(TextView(this).apply {
             text = "Folder tujuan saat kamu mengekspor file dari File Manager. " +
                 "Default: Download/SenzSpace. Folder pilihan tersimpan " +
                 "dan tetap bisa ditulis setelah app ditutup."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         val exportPickBtn = Button(this).apply {
@@ -340,15 +345,15 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
         exportPickBtn.setOnClickListener { exportPicker.launch(null) }
-        root.addView(exportPickBtn)
+        section.addView(exportPickBtn)
         val exportResetBtn = Button(this).apply {
             text = "Reset ke default (Download/SenzSpace)"
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setBackgroundResource(R.drawable.btn_dark)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { topMargin = dp(8) }
         }
         exportResetBtn.setOnClickListener {
             FileStore.clearCustomExport(this)
@@ -359,7 +364,7 @@ class SettingsActivity : AppCompatActivity() {
             ).show()
             refresh()
         }
-        root.addView(exportResetBtn)
+        section.addView(exportResetBtn)
         // Tampilkan file tersembunyi (dipakai File Manager).
         val hiddenRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -369,17 +374,17 @@ class SettingsActivity : AppCompatActivity() {
         hiddenRow.addView(TextView(this).apply {
             text = "Tampilkan file tersembunyi"
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         hiddenSwitch = Switch(this)
         hiddenRow.addView(hiddenSwitch)
-        root.addView(hiddenRow)
-        root.addView(TextView(this).apply {
+        section.addView(hiddenRow)
+        section.addView(TextView(this).apply {
             text = "File/folder yang namanya diawali titik (misal .nomedia) " +
                 "ikut tampil di File Manager."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         hiddenSwitch.setOnCheckedChangeListener { _, checked ->
@@ -387,7 +392,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         // ---------- API Kontrol (v0.1.36) ----------
-        root.addView(sectionTitle("API Kontrol"))
+        section = sectionCard(root, "API Kontrol")
         val apiRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -396,23 +401,23 @@ class SettingsActivity : AppCompatActivity() {
         apiRow.addView(TextView(this).apply {
             text = "API kontrol (localhost)"
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         apiSwitch = Switch(this)
         apiRow.addView(apiSwitch)
-        root.addView(apiRow)
-        root.addView(TextView(this).apply {
+        section.addView(apiRow)
+        section.addView(TextView(this).apply {
             text = "Server API lokal di 127.0.0.1:19335 — untuk mengecek status, membuka Space, dan membaca file/log lewat API. " +
                 "Hanya bisa diakses dari HP ini (via ADB). Matikan bila tidak dipakai."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         apiTokenValue = TextView(this).apply {
             textSize = 12f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#5B5BD6"))
+            setTextColor(Color.parseColor(UiKit.ACCENT))
             setPadding(0, 0, 0, 8)
         }
         apiTokenValue.setOnClickListener {
@@ -421,16 +426,16 @@ class SettingsActivity : AppCompatActivity() {
             cm.setPrimaryClip(android.content.ClipData.newPlainText("SenzSpace API token", token))
             Toast.makeText(this, "Token disalin — jangan dibagikan ke orang lain", Toast.LENGTH_LONG).show()
         }
-        root.addView(apiTokenValue)
-        root.addView(TextView(this).apply {
+        section.addView(apiTokenValue)
+        section.addView(TextView(this).apply {
             text = "Ketuk token untuk menyalin. Token ini rahasia — jangan dibagikan."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         val apiRegenBtn = Button(this).apply {
             text = "Buat token baru"
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setBackgroundResource(R.drawable.btn_dark)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -442,7 +447,7 @@ class SettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "Token baru dibuat — perbarui token di klien API", Toast.LENGTH_LONG).show()
             refresh()
         }
-        root.addView(apiRegenBtn)
+        section.addView(apiRegenBtn)
         apiSwitch.setOnCheckedChangeListener { _, checked ->
             if (checked == ApiToken.isEnabled(this)) return@setOnCheckedChangeListener
             ApiToken.setEnabled(this, checked)
@@ -457,23 +462,23 @@ class SettingsActivity : AppCompatActivity() {
         val webviewDebugRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, 8)
+            setPadding(0, dp(16), 0, 8)
         }
         webviewDebugRow.addView(TextView(this).apply {
             text = "Izinkan debug WebView (adb)"
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         webviewDebugSwitch = Switch(this)
         webviewDebugRow.addView(webviewDebugSwitch)
-        root.addView(webviewDebugRow)
-        root.addView(TextView(this).apply {
+        section.addView(webviewDebugRow)
+        section.addView(TextView(this).apply {
             text = "Membuka socket debug WebView untuk ADB (chrome://inspect). " +
                 "MATI secara default — nyalakan hanya saat perlu memeriksa halaman lewat ADB, " +
                 "lalu matikan lagi."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         webviewDebugSwitch.setOnCheckedChangeListener { _, checked ->
@@ -503,13 +508,13 @@ class SettingsActivity : AppCompatActivity() {
         // Android (RAM). Status + tombol beri izin di sini.
         overlayStatusValue = TextView(this).apply {
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 8, 0, 8)
         }
-        root.addView(overlayStatusValue)
+        section.addView(overlayStatusValue)
         val overlayBtn = Button(this).apply {
             text = "Beri izin tampil di atas aplikasi lain"
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setBackgroundResource(R.drawable.btn_dark)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -523,25 +528,25 @@ class SettingsActivity : AppCompatActivity() {
             )
             startActivity(intent)
         }
-        root.addView(overlayBtn)
-        root.addView(TextView(this).apply {
+        section.addView(overlayBtn)
+        section.addView(TextView(this).apply {
             text = "Izin ini membuat API bisa membuka Space dari background tanpa ketuk, walau layar Space sudah dihancurkan Android. Minta sekali — setelah diberikan, tugas API jalan sendiri."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 8, 0, 16)
         })
 
         // ---------- Perawatan ----------
-        root.addView(sectionTitle("Perawatan"))
+        section = sectionCard(root, "Perawatan")
         storageInfo = TextView(this).apply {
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         }
-        root.addView(storageInfo)
+        section.addView(storageInfo)
         val clearBtn = Button(this).apply {
             text = "Bersihkan thumbnail live"
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setBackgroundResource(R.drawable.btn_dark)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -559,14 +564,15 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.LENGTH_LONG
             ).show()
         }
-        root.addView(clearBtn)
+        section.addView(clearBtn)
 
         val version = TextView(this).apply {
             text = "SenzSpace ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})\n" +
                 "Repo: github.com/Sendysyah27/senzspace"
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
-            setPadding(0, 48, 0, 0)
+            setTextColor(Color.parseColor(UiKit.MUTED))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
         }
         root.addView(version)
 
@@ -597,12 +603,30 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun sectionTitle(text: String): TextView {
         return TextView(this).apply {
-            this.text = text
-            textSize = 14f
+            this.text = text.uppercase()
+            textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#8A94A6"))
-            setPadding(0, 32, 0, 16)
+            setTextColor(Color.parseColor(UiKit.MUTED))
+            setPadding(dp(4), dp(4), 0, dp(8))
         }
+    }
+
+    /** Judul seksi + kartu kaca berkelompok; kembalikan kartu
+     *  sebagai wadah isi seksi. */
+    private fun sectionCard(root: LinearLayout, title: String): LinearLayout {
+        root.addView(sectionTitle(title))
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.glassCardBg(this@SettingsActivity)
+            elevation = dp(1).toFloat()
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(20) }
+        }
+        root.addView(card)
+        return card
     }
 
     private fun uiPrefs() = getSharedPreferences("senzspace_ui", MODE_PRIVATE)
@@ -648,16 +672,66 @@ class SettingsActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             Triple(emptyArray<String>(), longArrayOf(), -1)
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Refresh Multi Live")
-            .setSingleChoiceItems(options, checked) { dialog, which ->
-                uiPrefs().edit().putLong("live_interval_ms", values[which]).apply()
-                intervalValue.text = intervalLabel(values[which])
-                Toast.makeText(this, "Refresh: ${options[which]}", Toast.LENGTH_SHORT).show()
+        // Dialog kartu kaca, judul rata tengah + blur latar.
+        val dialog = Dialog(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.glassBarBg(this@SettingsActivity, 26)
+            setPadding(dp(20), dp(20), dp(20), dp(12))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        root.addView(UiKit.centeredHeader(this, "Refresh Multi Live"))
+        for ((index, label) in options.withIndex()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(48)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+            }
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 15f
+                typeface = if (index == checked) Typeface.DEFAULT_BOLD
+                    else Typeface.DEFAULT
+                setTextColor(Color.parseColor(UiKit.TEXT))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
+            })
+            if (index == checked) {
+                row.addView(android.widget.ImageView(this).apply {
+                    setImageResource(R.drawable.ic_check_circle)
+                    imageTintList = android.content.res.ColorStateList.valueOf(
+                        Color.parseColor(UiKit.ACCENT)
+                    )
+                    layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                })
+            }
+            row.setOnClickListener {
+                uiPrefs().edit().putLong("live_interval_ms", values[index]).apply()
+                intervalValue.text = intervalLabel(values[index])
+                Toast.makeText(this, "Refresh: ${options[index]}", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
-            .setNegativeButton("Batal", null)
-            .show()
+            root.addView(row)
+            if (index < options.size - 1) root.addView(UiKit.separator(this))
+        }
+        root.addView(TextView(this).apply {
+            text = "Batal"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(8))
+            setOnClickListener { dialog.dismiss() }
+        })
+        dialog.setContentView(root)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        UiKit.applyDialogGlassBlur(dialog)
+        dialog.show()
     }
 
     
@@ -760,7 +834,7 @@ class SettingsActivity : AppCompatActivity() {
             overlayStatusValue.text = "Tampil di atas aplikasi lain: " +
                 if (granted) "Diberikan" else "Belum diberikan"
             overlayStatusValue.setTextColor(
-                Color.parseColor(if (granted) "#34D399" else "#FBBF24")
+                Color.parseColor(if (granted) "#248A3D" else "#B25E00")
             )
         }
         if (::storageInfo.isInitialized) {

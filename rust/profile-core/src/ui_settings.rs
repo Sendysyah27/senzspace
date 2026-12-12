@@ -37,9 +37,9 @@ pub fn interval_checked(current_ms: i64) -> i32 {
 /// dibatasi = amber.
 pub fn battery_text(ignored: bool) -> (&'static str, &'static str) {
     if ignored {
-        ("Dikecualikan", "#34D399")
+        ("Dikecualikan", "#248A3D")
     } else {
-        ("Dibatasi", "#FBBF24")
+        ("Dibatasi", "#B25E00")
     }
 }
 
@@ -98,17 +98,17 @@ mod tests {
 
     #[test]
     fn battery_guard_refresh() {
-        assert_eq!(battery_text(true), ("Dikecualikan", "#34D399"));
-        assert_eq!(battery_text(false), ("Dibatasi", "#FBBF24"));
+        assert_eq!(battery_text(true), ("Dikecualikan", "#248A3D"));
+        assert_eq!(battery_text(false), ("Dibatasi", "#B25E00"));
         assert_eq!(guard_toast(true), "Guard anti-kill hidup");
         assert_eq!(guard_toast(false), "Guard anti-kill mati");
         assert_eq!(
             refresh_decision(true, false, 5000, true, true, false),
-            "1|0|5 detik|Dikecualikan|#34D399|1|0"
+            "1|0|5 detik|Dikecualikan|#248A3D|1|0"
         );
         assert_eq!(
             refresh_decision(false, true, 2000, false, false, true),
-            "0|1|2 detik|Dibatasi|#FBBF24|0|1"
+            "0|1|2 detik|Dibatasi|#B25E00|0|1"
         );
     }
 }

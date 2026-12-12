@@ -78,12 +78,12 @@ pub fn folders() -> Vec<Folder> {
         Folder::new("space28", "Space 28", "#A78BFA"),
         Folder::new("space29", "Space 29", "#22D3EE"),
         Folder::new("space30", "Space 30", "#FB7185"),
-        Folder::new("_inbox", "_Inbox-Bersama", "#8A94A6"),
-        Folder::new("_arsip", "_Arsip-Episode", "#8A94A6"),
-        Folder::new("_log-crash", "_Log-Crash", "#8A94A6"),
-        Folder::new("_log-blob", "_Log-Blob", "#8A94A6"),
-        Folder::new("_log-api", "_Log-Api", "#8A94A6"),
-        Folder::new(LIVE, "_Live (thumbnail)", "#8A94A6"),
+        Folder::new("_inbox", "_Inbox-Bersama", "#8E8E93"),
+        Folder::new("_arsip", "_Arsip-Episode", "#8E8E93"),
+        Folder::new("_log-crash", "_Log-Crash", "#8E8E93"),
+        Folder::new("_log-blob", "_Log-Blob", "#8E8E93"),
+        Folder::new("_log-api", "_Log-Api", "#8E8E93"),
+        Folder::new(LIVE, "_Live (thumbnail)", "#8E8E93"),
     ]
 }
 

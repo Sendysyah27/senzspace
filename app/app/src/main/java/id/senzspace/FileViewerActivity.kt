@@ -54,7 +54,7 @@ class FileViewerActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B1220"))
+            setBackgroundColor(Color.parseColor(UiKit.BG))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -65,6 +65,8 @@ class FileViewerActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.glassBarBg(this@FileViewerActivity, 0)
+            elevation = dp(2).toFloat()
             setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -74,6 +76,9 @@ class FileViewerActivity : Activity() {
         val closeBtn = ImageButton(this).apply {
             setImageResource(R.drawable.ic_close)
             contentDescription = "Tutup"
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(UiKit.TEXT)
+            )
             setBackgroundColor(Color.parseColor("#00000000"))
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
@@ -83,7 +88,8 @@ class FileViewerActivity : Activity() {
             text = file.name
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -91,7 +97,7 @@ class FileViewerActivity : Activity() {
         }
         val openBtn = Button(this).apply {
             text = "Buka"
-            setTextColor(Color.parseColor("#5B5BD6"))
+            setTextColor(Color.parseColor(UiKit.ACCENT))
             setBackgroundColor(Color.parseColor("#00000000"))
             minimumHeight = 0
             minHeight = 0
@@ -105,7 +111,7 @@ class FileViewerActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
             )
-            setBackgroundColor(Color.parseColor("#24344D"))
+            setBackgroundColor(Color.parseColor(UiKit.SEPARATOR))
         })
 
         // Isi menurut tipe file.
@@ -196,7 +202,7 @@ class FileViewerActivity : Activity() {
             this.text = text
             textSize = 13f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         return ScrollView(this).apply {
@@ -239,21 +245,22 @@ class FileViewerActivity : Activity() {
             text = "Tidak bisa dilihat di sini"
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             gravity = Gravity.CENTER
         })
         box.addView(TextView(this).apply {
             text = "${file.name}\n${FileStore.formatSize(file.length())} • " +
                 FileStore.mimeType(file)
             textSize = 13f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(16))
         })
         box.addView(Button(this).apply {
             text = "Buka dengan app lain"
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#5B5BD6"))
+            setBackgroundResource(R.drawable.btn_primary)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
             setOnClickListener { openExternally(file) }
         })
         return box
