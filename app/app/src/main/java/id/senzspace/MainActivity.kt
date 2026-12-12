@@ -113,7 +113,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor(UiKit.TEXT))
         })
         root.addView(TextView(this).apply {
-            text = "Supaya API bisa membuka Space dari background saat layarnya mati (Android sering menghancurkan layar Space saat RAM menipis), SenzSpace butuh izin sekali: \"Tampil di atas aplikasi lain\". Tanpa izin ini, tugas API bisa mentok di \"menunggu Space tampil\"."
+            text = "Supaya Space bisa dibuka otomatis saat layarnya tidak tampil, SenzSpace butuh izin sekali: \"Tampil di atas aplikasi lain\". Tanpa izin ini, Space harus dibuka manual dulu."
             textSize = 13f
             setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, dp(12), 0, dp(12))
@@ -574,7 +574,7 @@ class MainActivity : AppCompatActivity() {
         dashboardSummaryViews = listOf(
             summaryCard("Space aktif"),
             summaryCard("RAM bebas"),
-            summaryCard("Guard")
+            summaryCard("Penjaga")
         )
         dashboardList.removeAllViews()
         dashboardRows.clear()
@@ -768,7 +768,7 @@ class MainActivity : AppCompatActivity() {
             val guardText = when {
                 guardAgeSec < 0 -> "Tidak ada"
                 guardAgeSec <= 120 -> "Sehat"
-                else -> "Stall ${guardAgeSec}dtk"
+                else -> "Terhenti"
             }
             dashboardSummaryViews[2].apply {
                 if (text.toString() != guardText) text = guardText

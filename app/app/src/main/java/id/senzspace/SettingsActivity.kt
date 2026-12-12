@@ -242,7 +242,7 @@ class SettingsActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
         })
         guardLabel.addView(TextView(this).apply {
-            text = "Guard anti-kill"
+            text = "Jaga Space tetap hidup"
             textSize = 16f
             setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding(dp(10), 0, 0, 0)
@@ -252,8 +252,8 @@ class SettingsActivity : AppCompatActivity() {
         guardRow.addView(guardSwitch)
         section.addView(guardRow)
         section.addView(TextView(this).apply {
-            text = "Tiap Space dijaga service-nya supaya sistem tidak " +
-                "mematikan Space yang lama tidak dibuka. Matikan bila " +
+            text = "Space yang lama tidak dibuka tetap dijaga supaya tidak " +
+                "dimatikan sistem dan sesinya tetap siap. Matikan bila " +
                 "tidak mau ada notifikasi \"Space berjalan\"."
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.MUTED))
@@ -392,14 +392,14 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         // ---------- API Kontrol (v0.1.36) ----------
-        section = sectionCard(root, "API Kontrol")
+        section = sectionCard(root, "Kontrol Otomatis")
         val apiRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, 8)
         }
         apiRow.addView(TextView(this).apply {
-            text = "API kontrol (localhost)"
+            text = "Kontrol otomatis"
             textSize = 16f
             setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -408,8 +408,9 @@ class SettingsActivity : AppCompatActivity() {
         apiRow.addView(apiSwitch)
         section.addView(apiRow)
         section.addView(TextView(this).apply {
-            text = "Server API lokal di 127.0.0.1:19335 — untuk mengecek status, membuka Space, dan membaca file/log lewat API. " +
-                "Hanya bisa diakses dari HP ini (via ADB). Matikan bila tidak dipakai."
+            text = "Memungkinkan asisten atau aplikasi lain di HP ini mengecek " +
+                "status dan membuka Space secara otomatis. Hanya dari HP ini. " +
+                "Matikan bila tidak dipakai."
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
@@ -424,17 +425,17 @@ class SettingsActivity : AppCompatActivity() {
             val token = ApiToken.getOrCreate(this)
             val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
             cm.setPrimaryClip(android.content.ClipData.newPlainText("SenzSpace API token", token))
-            Toast.makeText(this, "Token disalin — jangan dibagikan ke orang lain", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Kode disalin — jangan dibagikan ke orang lain", Toast.LENGTH_LONG).show()
         }
         section.addView(apiTokenValue)
         section.addView(TextView(this).apply {
-            text = "Ketuk token untuk menyalin. Token ini rahasia — jangan dibagikan."
+            text = "Ketuk kode di atas untuk menyalin. Kode ini rahasia — jangan dibagikan."
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
         })
         val apiRegenBtn = Button(this).apply {
-            text = "Buat token baru"
+            text = "Buat kode baru"
             setTextColor(Color.parseColor(UiKit.TEXT))
             setBackgroundResource(R.drawable.btn_dark)
             layoutParams = LinearLayout.LayoutParams(
@@ -444,7 +445,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         apiRegenBtn.setOnClickListener {
             ApiToken.regenerate(this)
-            Toast.makeText(this, "Token baru dibuat — perbarui token di klien API", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Kode baru dibuat — perbarui kode di aplikasi pengontrol", Toast.LENGTH_LONG).show()
             refresh()
         }
         section.addView(apiRegenBtn)
@@ -465,7 +466,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, dp(16), 0, 8)
         }
         webviewDebugRow.addView(TextView(this).apply {
-            text = "Izinkan debug WebView (adb)"
+            text = "Mode periksa halaman"
             textSize = 16f
             setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -474,9 +475,8 @@ class SettingsActivity : AppCompatActivity() {
         webviewDebugRow.addView(webviewDebugSwitch)
         section.addView(webviewDebugRow)
         section.addView(TextView(this).apply {
-            text = "Membuka socket debug WebView untuk ADB (chrome://inspect). " +
-                "MATI secara default — nyalakan hanya saat perlu memeriksa halaman lewat ADB, " +
-                "lalu matikan lagi."
+            text = "Untuk memeriksa isi halaman Space dari komputer saat ada masalah. " +
+                "Mati secara bawaan — nyalakan hanya saat perlu, lalu matikan lagi."
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 16)
@@ -530,7 +530,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         section.addView(overlayBtn)
         section.addView(TextView(this).apply {
-            text = "Izin ini membuat API bisa membuka Space dari background tanpa ketuk, walau layar Space sudah dihancurkan Android. Minta sekali — setelah diberikan, tugas API jalan sendiri."
+            text = "Izin ini membuat Space bisa dibuka otomatis tanpa ketuk, walau layarnya sedang tidak tampil. Cukup diberikan sekali."
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 8, 0, 16)
@@ -567,8 +567,7 @@ class SettingsActivity : AppCompatActivity() {
         section.addView(clearBtn)
 
         val version = TextView(this).apply {
-            text = "SenzSpace ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})\n" +
-                "Repo: github.com/Sendysyah27/senzspace"
+            text = "SenzSpace ${BuildConfig.VERSION_NAME}"
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.MUTED))
             gravity = Gravity.CENTER

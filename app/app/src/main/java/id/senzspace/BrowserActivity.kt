@@ -101,6 +101,11 @@ abstract class BrowserActivity : AppCompatActivity() {
     private lateinit var rootLayout: LinearLayout
     private var topBarView: android.view.View? = null
 
+    // v0.1.94: wadah avatar top bar; isinya diganti segar di
+    // onResume supaya edit ikon/warna/nama dari Beranda langsung
+    // tampil tanpa restart proses Space.
+    private var topBarAvatarWrap: android.widget.FrameLayout? = null
+
     /** v0.1.31: geser top bar DIHAPUS —
      *  diganti tombol ⇌ di top bar (showSwitchSpacePicker).
      *  Slot split yang diminta lewat intent (EXTRA_SPLIT_WITH)
@@ -1192,9 +1197,12 @@ abstract class BrowserActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        topBarLayout.addView(
+        val avatarWrap = android.widget.FrameLayout(this)
+        avatarWrap.addView(
             SpaceIcon.avatar(this, selfEntry?.icon ?: "", color, name, 38)
         )
+        topBarAvatarWrap = avatarWrap
+        topBarLayout.addView(avatarWrap)
         // Judul rata tengah (aturan header semua layar): nama Space
         // tebal + subjudul muted "SenzSpace S<slot>".
         val topBar = LinearLayout(this).apply {
@@ -1216,11 +1224,9 @@ abstract class BrowserActivity : AppCompatActivity() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
             addView(TextView(this@BrowserActivity).apply {
-                text = if (selfEntry != null) {
-                    "SenzSpace S${selfEntry.slot}"
-                } else {
-                    "SenzSpace"
-                }
+                text = selfEntry?.url
+                    ?.removePrefix("https://")?.removePrefix("http://")
+                    ?.substringBefore("/") ?: "SenzSpace"
                 textSize = 11f
                 setTextColor(Color.parseColor(UiKit.MUTED))
                 gravity = android.view.Gravity.CENTER
@@ -3466,6 +3472,28 @@ abstract class BrowserActivity : AppCompatActivity() {
         }
     }
 
+    /** v0.1.94: avatar top bar dari entri registry terbaru
+     *  (file-backed, dibaca segar); fallback extra intent lama. */
+    private fun refreshTopBarAvatar() {
+        val wrap = topBarAvatarWrap ?: return
+        val entry = try {
+            SpaceRegistry.load(this).firstOrNull {
+                SpaceRegistry.suffixForSlot(it.slot) == dataDirectorySuffix
+            }
+        } catch (e: Exception) {
+            null
+        }
+        val icon = entry?.icon ?: ""
+        val color = entry?.color
+            ?: intent.getStringExtra(MainActivity.EXTRA_SPACE_COLOR)
+            ?: "#5B5BD6"
+        val name = entry?.name
+            ?: intent.getStringExtra(MainActivity.EXTRA_SPACE_NAME)
+            ?: "Space"
+        wrap.removeAllViews()
+        wrap.addView(SpaceIcon.avatar(this, icon, color, name, 38))
+    }
+
     override fun onResume() {
         super.onResume()
         isForeground = true
@@ -3498,6 +3526,7 @@ abstract class BrowserActivity : AppCompatActivity() {
             loadLastUrlOrHome()
         }
         LockGate.check(this, lockLauncher)
+        refreshTopBarAvatar()
         refreshDownloadCount()
         // v0.1.21: jalankan permintaan split-screen (sekali saja).
         val split = pendingSplitSlot

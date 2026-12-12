@@ -31,9 +31,13 @@ object SpaceRegistry {
         val icon: String = ""
     )
 
+    // 10 pertama urutan lama (warna Space lama tidak berubah);
+    // 8 tambahan v0.1.94 untuk picker yang lebih kaya.
     val PALETTE = listOf(
         "#5B5BD6", "#0EA5A5", "#E07A5F", "#E5B567", "#7BC47F",
-        "#D66BA5", "#38BDF8", "#A78BFA", "#22D3EE", "#FB7185"
+        "#D66BA5", "#38BDF8", "#A78BFA", "#22D3EE", "#FB7185",
+        "#F97316", "#84CC16", "#14B8A6", "#3B82F6", "#8B5CF6",
+        "#EC4899", "#78716C", "#1C1C1E"
     )
 
     fun suffixForSlot(slot: Int): String {
@@ -79,12 +83,39 @@ object SpaceRegistry {
 
     // ---- Bantuan penyimpanan + parse (dipakai jalur Rust) ----
 
+    // Sumber utama file (v0.1.94): SharedPreferences MODE_PRIVATE
+    // di-cache per proses, jadi proses Space yang sudah jalan tidak
+    // melihat edit ikon/nama dari proses main. File dibaca segar
+    // tiap load; prefs lama jadi fallback migrasi + mirror.
+    private fun registryFile(ctx: Context): File =
+        File(ctx.filesDir, "spaces_registry.json")
+
     private fun rawJson(ctx: Context): String? {
+        try {
+            val f = registryFile(ctx)
+            if (f.isFile) {
+                val text = f.readText()
+                if (text.isNotBlank()) return text
+            }
+        } catch (t: Throwable) {
+            // Jatuh ke prefs lama di bawah.
+        }
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_SPACES, null)
     }
 
     private fun saveJson(ctx: Context, json: String) {
+        try {
+            val f = registryFile(ctx)
+            val tmp = File(ctx.filesDir, "spaces_registry.json.tmp")
+            tmp.writeText(json)
+            if (!tmp.renameTo(f)) {
+                f.writeText(json)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            // Mirror prefs di bawah tetap jalan.
+        }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_SPACES, json).apply()
     }
