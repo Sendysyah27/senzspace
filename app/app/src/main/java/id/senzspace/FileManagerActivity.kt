@@ -67,6 +67,16 @@ class FileManagerActivity : AppCompatActivity() {
     private val lockLauncher = LockGate.register(this)
     private val pathStack = ArrayDeque<File>()
     private val selected = mutableSetOf<File>()
+    // Gerbang akhir v0.1.92: debounce pencarian, cap render entri
+    // (folder ribuan file tidak membangun ribuan view sekaligus),
+    // peta baris/sel untuk toggle pilih tanpa render penuh.
+    private val searchHandler =
+        android.os.Handler(android.os.Looper.getMainLooper())
+    private var searchRunnable: Runnable? = null
+    private var entryRenderLimit = 300
+    private var entryLimitKey = ""
+    private val entryViews = mutableMapOf<File, View>()
+    private val entryCheckViews = mutableMapOf<File, android.widget.ImageView>()
     private var query = ""
     private var sortMode = "date_desc"
     // v0.1.31 (ala MiXplorer): mode tampil list/grid, clipboard
@@ -235,7 +245,11 @@ class FileManagerActivity : AppCompatActivity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     query = s?.toString() ?: ""
-                    render()
+                    // Debounce 150 ms: dulu render penuh tiap ketukan.
+                    searchRunnable?.let { searchHandler.removeCallbacks(it) }
+                    val r = Runnable { render() }
+                    searchRunnable = r
+                    searchHandler.postDelayed(r, 150L)
                 }
             })
         }
@@ -489,7 +503,8 @@ class FileManagerActivity : AppCompatActivity() {
         this.actionScroll = actionScroll
 
         setContentView(root)
-        render()
+        // Render pertama di onResume (selalu menyusul onCreate) —
+        // dulu render dua kali berturut-turut sebelum layar tampil.
     }
 
     private lateinit var actionScroll: HorizontalScrollView
@@ -685,8 +700,17 @@ class FileManagerActivity : AppCompatActivity() {
         val folders = FileStore.visibleFolders(this, entries)
         for ((index, folder) in folders.withIndex()) {
             val displayName = entryBySuffix[folder.key]?.name ?: folder.name
-            val count = FileStore.count(this, folder.key)
-            val bytes = FileStore.totalBytes(this, folder.key)
+            // Satu scan per folder: dulu count + totalBytes = dua
+            // list_files penuh (read_dir+stat+sort) per folder.
+            // Semantik sama: file tingkat atas saja.
+            val topFiles = try {
+                FileStore.listEntries(FileStore.folderDir(this, folder.key))
+                    .filter { it.isFile }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val count = topFiles.size
+            val bytes = topFiles.sumOf { it.length() }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -771,7 +795,18 @@ class FileManagerActivity : AppCompatActivity() {
     
 
     private fun renderEntries(dir: File) {
-        val entries = visibleEntries(dir)
+        val allEntries = visibleEntries(dir)
+        // Cap render 300 + muat lagi: folder 1000 file dulu membangun
+        // ±7000 view sekaligus dan mengukur semuanya di ScrollView.
+        val limitKey = dir.absolutePath + "|" + query + "|" +
+            sortMode + "|" + viewMode
+        if (limitKey != entryLimitKey) {
+            entryLimitKey = limitKey
+            entryRenderLimit = 300
+        }
+        val entries = allEntries.take(entryRenderLimit)
+        entryViews.clear()
+        entryCheckViews.clear()
         if (entries.isEmpty()) {
             content.addView(TextView(this).apply {
                 text = if (query.isNotBlank()) "Tidak ada file bernama \"$query\"."
@@ -785,6 +820,7 @@ class FileManagerActivity : AppCompatActivity() {
         }
         if (viewMode == "grid") {
             renderEntriesGrid(entries)
+            addShowMore(allEntries.size, entries.size)
             return
         }
         // Daftar berkelompok satu kartu kaca, separator antar baris.
@@ -799,6 +835,23 @@ class FileManagerActivity : AppCompatActivity() {
             if (index < entries.size - 1) card.addView(divider())
         }
         content.addView(card)
+        addShowMore(allEntries.size, entries.size)
+    }
+
+    private fun addShowMore(total: Int, shown: Int) {
+        if (shown >= total) return
+        content.addView(TextView(this).apply {
+            text = "Tampilkan lebih banyak (${total - shown} lagi)"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(16))
+            setOnClickListener {
+                entryRenderLimit += 300
+                render()
+            }
+        })
     }
 
     /** v0.1.31: tampilan grid 3 kolom (ikon besar + nama) — ala
@@ -840,10 +893,13 @@ class FileManagerActivity : AppCompatActivity() {
             } else {
                 UiKit.glassCardBg(this@FileManagerActivity, 18)
             }
-            elevation = dp(1).toFloat()
+            // Tanpa elevation: bayangan per sel berat di folder besar;
+            // stroke kaca sudah cukup membedakan sel.
+            elevation = 0f
         }
         if (pickMode && pickMultiple && !isFolder) {
             cell.addView(android.widget.ImageView(this).apply {
+                entryCheckViews[entry] = this
                 setImageResource(
                     if (isSelected) R.drawable.ic_check_circle
                     else R.drawable.ic_circle
@@ -904,6 +960,7 @@ class FileManagerActivity : AppCompatActivity() {
                 toggleSelect(entry); true
             } else if (pickMode) true else { toggleSelect(entry); true }
         }
+        entryViews[entry] = cell
         return cell
     }
 
@@ -969,6 +1026,7 @@ class FileManagerActivity : AppCompatActivity() {
         // v0.1.32: radio pilih dan tombol menu diganti ikon SVG (tanpa simbol teks).
         if (selected.isNotEmpty() || (pickMode && pickMultiple && !isFolder)) {
             row.addView(android.widget.ImageView(this).apply {
+                entryCheckViews[entry] = this
                 setImageResource(
                     if (isSelected) R.drawable.ic_check_circle else R.drawable.ic_circle
                 )
@@ -1018,12 +1076,50 @@ class FileManagerActivity : AppCompatActivity() {
                 toggleSelect(entry); true
             } else if (pickMode) true else { toggleSelect(entry); true }
         }
+        entryViews[entry] = row
         return row
     }
 
     private fun toggleSelect(entry: File) {
+        val wasEmpty = selected.isEmpty()
         if (selected.contains(entry)) selected.remove(entry) else selected.add(entry)
-        render()
+        // Gerbang akhir v0.1.92: update baris/sel yang diketuk saja
+        // (dulu render penuh seluruh daftar per ketukan). Render
+        // penuh hanya saat seleksi mulai dari kosong / jadi kosong,
+        // karena tombol menu <-> ceklis berganti di semua baris.
+        val view = entryViews[entry]
+        if (wasEmpty || selected.isEmpty() || view == null) {
+            render()
+            return
+        }
+        val nowSelected = selected.contains(entry)
+        if (viewMode == "grid") {
+            view.background = if (nowSelected) {
+                android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#1F007AFF"))
+                    setStroke(dp(2), Color.parseColor(UiKit.ACCENT))
+                    cornerRadius = dp(18).toFloat()
+                }
+            } else {
+                UiKit.glassCardBg(this, 18)
+            }
+        } else {
+            view.background = if (nowSelected) {
+                UiKit.roundedBg("#1F007AFF", 16, this)
+            } else {
+                null
+            }
+        }
+        entryCheckViews[entry]?.apply {
+            setImageResource(
+                if (nowSelected) R.drawable.ic_check_circle
+                else R.drawable.ic_circle
+            )
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(if (nowSelected) UiKit.ACCENT else UiKit.MUTED)
+            )
+        }
+        updateActionBar()
     }
 
     // ---------- Menu per entri ----------
@@ -1498,14 +1594,23 @@ class FileManagerActivity : AppCompatActivity() {
                 ).apply { leftMargin = dp(12) }
             })
             row.setOnClickListener {
-                var ok = 0
-                for (e in entries) {
-                    if (e.parentFile == FileStore.folderDir(this, dest.key)) continue
-                    if (FileStore.move(this, e, dest.key) != null) ok++
-                }
-                Toast.makeText(this, "$ok item dipindah ke ${dest.name}", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
-                clearSelection()
+                val destDir = FileStore.folderDir(this, dest.key)
+                Thread {
+                    var ok = 0
+                    for (e in entries) {
+                        if (e.parentFile == destDir) continue
+                        if (FileStore.move(this, e, dest.key) != null) ok++
+                    }
+                    runOnUiThread {
+                        if (isDestroyed) return@runOnUiThread
+                        Toast.makeText(
+                            this, "$ok item dipindah ke ${dest.name}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        clearSelection()
+                    }
+                }.start()
             }
             list.addView(row)
             if (index < dests.size - 1) list.addView(divider())
@@ -1587,23 +1692,37 @@ class FileManagerActivity : AppCompatActivity() {
         if (items.isEmpty()) return
         // Fase 8: tempel dikerjakan Rust (fm_logic::paste). Gagal
         // native = gagal jujur (clipboard TIDAK dikosongkan supaya
-        // item tidak hilang).
-        try {
-            val ok = RustBridge.nativeFmPaste(
-                org.json.JSONArray(items.map { it.absolutePath }).toString(),
-                dir.absolutePath, clipboardCut
-            ).toInt()
-            if (clipboardCut) clipboard = emptyList()
-            Toast.makeText(
-                this,
-                "$ok item ditempel di ${dir.name}",
-                Toast.LENGTH_SHORT
-            ).show()
-        } catch (e: Throwable) {
-            Toast.makeText(this, "Gagal menempel: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-        updatePasteBtn()
-        render()
+        // item tidak hilang). Gerbang akhir: di thread latar — salin
+        // rekursif folder besar dulu memblokir UI.
+        val cut = clipboardCut
+        Thread {
+            try {
+                val ok = RustBridge.nativeFmPaste(
+                    org.json.JSONArray(items.map { it.absolutePath }).toString(),
+                    dir.absolutePath, cut
+                ).toInt()
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    if (cut) clipboard = emptyList()
+                    Toast.makeText(
+                        this,
+                        "$ok item ditempel di ${dir.name}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    updatePasteBtn()
+                    render()
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    Toast.makeText(
+                        this, "Gagal menempel: ${e.message}", Toast.LENGTH_LONG
+                    ).show()
+                    updatePasteBtn()
+                    render()
+                }
+            }
+        }.start()
     }
 
     // ---------- ZIP (v0.1.31) ----------
@@ -1694,17 +1813,24 @@ class FileManagerActivity : AppCompatActivity() {
             clearSelection()
             return
         }
-        var ok = 0
-        for (f in onlyFiles) {
-            if (FileStore.exportToDownloads(this, f) != null) ok++
-        }
-        Toast.makeText(
-            this,
-            if (ok > 0) "$ok file diekspor ke ${FileStore.exportLocationLabel(this)}"
-            else "Gagal mengekspor",
-            Toast.LENGTH_LONG
-        ).show()
-        clearSelection()
+        // Salin ekspor di thread latar (file 100 MB dulu membekukan UI).
+        Thread {
+            var ok = 0
+            for (f in onlyFiles) {
+                if (FileStore.exportToDownloads(this, f) != null) ok++
+            }
+            val done = ok
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                Toast.makeText(
+                    this,
+                    if (done > 0) "$done file diekspor ke ${FileStore.exportLocationLabel(this)}"
+                    else "Gagal mengekspor",
+                    Toast.LENGTH_LONG
+                ).show()
+                clearSelection()
+            }
+        }.start()
     }
 
     private fun exportSelected() {
@@ -1723,12 +1849,19 @@ class FileManagerActivity : AppCompatActivity() {
             title, "Dihapus permanen dari HP (folder beserta isinya)."
         )
         root.addView(dialogButtons(dialog, "Hapus", UiKit.RED) {
-            var ok = 0
-            for (e in entries) {
-                if (FileStore.delete(this, e)) ok++
-            }
-            Toast.makeText(this, "$ok item dihapus", Toast.LENGTH_SHORT).show()
-            clearSelection()
+            // Hapus rekursif di thread latar.
+            Thread {
+                var ok = 0
+                for (e in entries) {
+                    if (FileStore.delete(this, e)) ok++
+                }
+                val done = ok
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    Toast.makeText(this, "$done item dihapus", Toast.LENGTH_SHORT).show()
+                    clearSelection()
+                }
+            }.start()
         })
         dialog.show()
     }
@@ -1782,7 +1915,19 @@ class FileManagerActivity : AppCompatActivity() {
     private fun showDetailsDialog(entry: File) {
         // Fase 6: isi dialog Detail diputuskan Rust (ui_files::
         // details_text); hitungan + format tetap dihitung Kotlin.
-        val message = try {
+        // Gerbang akhir: walk rekursif di thread latar, dialog
+        // ditampilkan sesudah hitungan selesai.
+        Thread {
+            val message = computeDetails(entry)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                showDetailsResult(message)
+            }
+        }.start()
+    }
+
+    private fun computeDetails(entry: File): String {
+        return try {
             val isDir = entry.isDirectory
             val mime = if (isDir) "" else FileStore.mimeType(entry)
             val sizeText = if (isDir) "" else FileStore.formatSize(entry.length())
@@ -1808,6 +1953,9 @@ class FileManagerActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             ""
         }
+    }
+
+    private fun showDetailsResult(message: String) {
         val (dialog, root) = glassDialog("Detail")
         root.addView(TextView(this).apply {
             text = message

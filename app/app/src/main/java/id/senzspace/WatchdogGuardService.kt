@@ -214,7 +214,11 @@ class WatchdogGuardService : Service() {
                 stopSelf()
                 return
             }
-            if (WatchdogWorker.isApiAlive(this@WatchdogGuardService)) {
+            // Gerbang akhir v0.1.92: /ping sekali per tick, hasilnya
+            // dipakai ulang reviveDeadSpaces (dulu socket blocking
+            // dua kali per tick di main looper guard).
+            val apiAlive = WatchdogWorker.isApiAlive(this@WatchdogGuardService)
+            if (apiAlive) {
                 Log.d(TAG, "tick: /ping menjawab — API hidup")
             } else {
                 Log.w(TAG, "tick: /ping tidak menjawab — menyalakan ApiService")
@@ -240,7 +244,7 @@ class WatchdogGuardService : Service() {
             }
             // v0.1.86 (§3 P0-C): revive Space yang mati.
             try {
-                reviveDeadSpaces()
+                reviveDeadSpaces(apiAlive)
             } catch (e: Exception) {
                 Log.w(TAG, "tick: revive gagal: ${e.message}")
             }
@@ -446,8 +450,7 @@ class WatchdogGuardService : Service() {
      *  yang sama dengan POST /open (SpaceLauncher.open +
      *  GuardPromoter.promoteAll); overlay permission membebaskan
      *  launch dari BAL (v0.1.42). */
-    private fun reviveDeadSpaces() {
-        val apiAlive = WatchdogWorker.isApiAlive(this)
+    private fun reviveDeadSpaces(apiAlive: Boolean) {
         val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         try {

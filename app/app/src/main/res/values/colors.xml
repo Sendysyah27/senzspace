@@ -4,21 +4,9 @@
 <resources>
     <color name="senz_bg">#F2F2F7</color>
     <color name="senz_card">#FFFFFF</color>
-    <color name="senz_card_stroke">#E5E5EA</color>
     <color name="senz_text">#1C1C1E</color>
     <color name="senz_muted">#8E8E93</color>
     <color name="senz_accent">#007AFF</color>
-    <color name="senz_chip_bg">#EDEDF2</color>
-    <color name="senz_green">#34C759</color>
-    <color name="senz_amber">#FF9500</color>
-    <!-- Warna tiap Space (preset D2) — beda warna = anti-salah-akun -->
-    <color name="space_claude1">#5B5BD6</color>
-    <color name="space_claude2">#0EA5A5</color>
-    <color name="space_claude3">#E07A5F</color>
-    <color name="space_claude4">#E5B567</color>
-    <color name="space_claude5">#7BC47F</color>
-    <color name="space_claude6">#D66BA5</color>
-    <color name="space_aistudio">#38BDF8</color>
     <!-- Latar ikon app (adaptive icon). -->
     <color name="ic_launcher_background">#F2F2F7</color>
 </resources>

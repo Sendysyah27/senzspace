@@ -595,7 +595,8 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         setContentView(scroll)
-        refresh()
+        // Refresh pertama di onResume (selalu menyusul) — dulu
+        // refresh dua kali + walk folder kerja dua kali di UI thread.
     }
 
     private fun dp(v: Int): Int =
@@ -838,13 +839,22 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
         if (::storageInfo.isInitialized) {
+            // Walk folder kerja di thread latar (dulu dua walk penuh
+            // di UI thread tiap refresh/toggle/resume).
             val rootDir = FileStore.rootDir(this)
-            val total = FileStore.totalBytesRecursive(rootDir)
-            var fileCount = 0
-            rootDir.walkTopDown().forEach { if (it.isFile) fileCount++ }
-            val spaces = SpaceRegistry.load(this).size
-            storageInfo.text = "Folder kerja: ${FileStore.formatSize(total)} • " +
-                "$fileCount file • $spaces Space"
+            Thread {
+                val total = FileStore.totalBytesRecursive(rootDir)
+                var fileCount = 0
+                rootDir.walkTopDown().forEach { if (it.isFile) fileCount++ }
+                val spaces = SpaceRegistry.load(this).size
+                val text = "Folder kerja: ${FileStore.formatSize(total)} • " +
+                    "$fileCount file • $spaces Space"
+                runOnUiThread {
+                    if (!isDestroyed && ::storageInfo.isInitialized) {
+                        storageInfo.text = text
+                    }
+                }
+            }.start()
         }
     }
 }

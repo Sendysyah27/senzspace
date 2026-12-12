@@ -119,12 +119,17 @@ object SpacePickerDialog {
             setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding(0, 0, 0, UiKit.dp(ctx, 8))
         })
+        // Gerbang akhir v0.1.92: daftar bisa di-scroll — pada cap 30
+        // Space baris bawah dulu tidak terjangkau (tanpa ScrollView).
+        val list = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         var first = true
         for (entry in spaces) {
             val suffix = SpaceRegistry.suffixForSlot(entry.slot)
             if (suffix == excludeSuffix) continue
             if (!first) {
-                root.addView(View(ctx).apply {
+                list.addView(View(ctx).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 1)
                     )
@@ -151,6 +156,8 @@ object SpacePickerDialog {
             }
             texts.addView(TextView(ctx).apply {
                 text = entry.name
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 textSize = 15f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(UiKit.TEXT))
@@ -180,8 +187,15 @@ object SpacePickerDialog {
                 )
             })
             row.setOnClickListener { dialog.dismiss(); onPick(entry) }
-            root.addView(row)
+            list.addView(row)
         }
+        root.addView(android.widget.ScrollView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            addView(list)
+        })
         // Batal
         root.addView(TextView(ctx).apply {
             text = "Batal"

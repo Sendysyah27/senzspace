@@ -4446,6 +4446,11 @@ abstract class BrowserActivity : AppCompatActivity() {
         // keduanya dari parent, baru hancurkan WebView utama.
         activityDestroyed = true
         stopLiveCapture()
+        // Executor kompres thumbnail tidak bocor per instance.
+        try {
+            thumbBg.shutdown()
+        } catch (_: Exception) {
+        }
         // v0.1.78: lepas receiver shed.
         try {
             shedReceiver?.let { unregisterReceiver(it) }

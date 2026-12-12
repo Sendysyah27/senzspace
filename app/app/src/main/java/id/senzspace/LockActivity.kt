@@ -145,6 +145,20 @@ class LockActivity : AppCompatActivity() {
                     setMargins(8, 8, 8, 8)
                 }
             }
+            if (k.isNotEmpty()) {
+                btn.setOnTouchListener { v, ev ->
+                    when (ev.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN ->
+                            v.animate().scaleX(0.94f).scaleY(0.94f)
+                                .setDuration(80).start()
+                        android.view.MotionEvent.ACTION_UP,
+                        android.view.MotionEvent.ACTION_CANCEL ->
+                            v.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(120).start()
+                    }
+                    false
+                }
+            }
             btn.setOnClickListener {
                 if (k == "") return@setOnClickListener
                 // Fase 6: satu ketukan keypad diputuskan Rust

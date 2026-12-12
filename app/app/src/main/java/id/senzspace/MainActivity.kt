@@ -185,6 +185,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun writeStatusJson(spaces: List<SpaceRegistry.SpaceEntry>) {
         val now = System.currentTimeMillis()
+        // Gerbang akhir v0.1.92: gerbang throttle 10 dtk dicek SEBELUM
+        // membangun JSON. Dulu build (baca login/limit + scan folder
+        // per Space) jalan tiap tick live lalu dibuang oleh throttle.
+        if (now - lastStatusWriteMs < 10_000L) return
         try {
             // Fase 6: isi JSON dibangun Rust (ui_nav::build_status_json);
             // gerbang tulis (throttle 10 dtk + berubah) diputuskan Rust
@@ -260,6 +264,10 @@ class MainActivity : AppCompatActivity() {
     private var mainTab = "space"
     private var dashboardSummaryViews: List<TextView> = emptyList()
     private val dashboardRows = mutableMapOf<Int, Pair<TextView, TextView>>()
+    // Gerbang akhir v0.1.92: status terakhir per baris dashboard —
+    // tick 1 dtk hanya menulis teks/background bila berubah (dulu
+    // GradientDrawable baru + layout pass seluruh daftar tiap detik).
+    private val dashboardLastStatus = mutableMapOf<Int, String>()
     private val dashboardHandler = Handler(Looper.getMainLooper())
     private var dashboardTicking = false
     private val dashboardTick = object : Runnable {
@@ -271,6 +279,17 @@ class MainActivity : AppCompatActivity() {
     }
     private val statusViews = mutableMapOf<Int, TextView>()
     private val liveTiles = mutableMapOf<Int, LiveTile>()
+    // Gerbang akhir v0.1.92: cache thumbnail per slot (bitmap + mtime)
+    // supaya rebuild tile tidak decode ulang + placeholder berkedip;
+    // pool decode berbatas (dulu thread baru per tile berubah);
+    // hitungan file di-cache, disegarkan tiap 5 tick (scan folder
+    // tiap 2 dtk per Space adalah biaya tick terbesar).
+    private val thumbCache = mutableMapOf<Int, Pair<Long, android.graphics.Bitmap>>()
+    private val thumbDecodePool =
+        java.util.concurrent.Executors.newFixedThreadPool(4)
+    private val fileCountCache = mutableMapOf<Int, Int>()
+    private var liveTickCount = 0
+    private var lastSummaryLiveCount = -1
     private val lockLauncher = LockGate.register(this)
 
     private data class LiveTile(
@@ -352,8 +371,19 @@ class MainActivity : AppCompatActivity() {
         dashboardList = findViewById(R.id.dashboardList)
         mainTab = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
             .getString("main_tab", "space") ?: "space"
-        toggleLive.setOnClickListener { setMode(MODE_LIVE); renderDashboard() }
-        toggleList.setOnClickListener { setMode(MODE_LIST); renderDashboard() }
+        // Feedback tekan segmented (dulu nol).
+        val pressBg = android.util.TypedValue().also {
+            theme.resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, it, true
+            )
+        }.resourceId
+        toggleLive.foreground = getDrawable(pressBg)
+        toggleList.foreground = getDrawable(pressBg)
+        // Gerbang akhir v0.1.92: toggle Live/Daftar menyinkronkan tick
+        // (dulu toggle ke Live sesudah masuk mode Daftar = tile beku,
+        // toggle ke Daftar = tick tetap bangun sia-sia).
+        toggleLive.setOnClickListener { setMode(MODE_LIVE); renderDashboard(); syncTicks() }
+        toggleList.setOnClickListener { setMode(MODE_LIST); renderDashboard(); syncTicks() }
         findViewById<View>(R.id.navSpace).setOnClickListener { selectMainTab("space") }
         findViewById<View>(R.id.navDashboard).setOnClickListener { selectMainTab("dashboard") }
         findViewById<View>(R.id.navFiles).setOnClickListener {
@@ -389,13 +419,27 @@ class MainActivity : AppCompatActivity() {
         GuardPromoter.promoteIfNeeded(this)
         LockGate.check(this, lockLauncher)
         renderDashboard()
-        if (mainTab == "space" && mode() == MODE_LIVE && !liveTicking) {
+        syncTicks()
+    }
+
+    /** Nyalakan tick permukaan aktif, matikan yang lain. Satu-satunya
+     *  jalur nyala/mati tick (onResume, ganti tab, toggle mode). */
+    private fun syncTicks() {
+        val wantLive = mainTab == "space" && mode() == MODE_LIVE
+        if (wantLive && !liveTicking) {
             liveTicking = true
             liveHandler.postDelayed(liveTick, liveIntervalMs())
+        } else if (!wantLive && liveTicking) {
+            liveTicking = false
+            liveHandler.removeCallbacks(liveTick)
         }
-        if (mainTab == "dashboard" && !dashboardTicking) {
+        val wantDash = mainTab == "dashboard"
+        if (wantDash && !dashboardTicking) {
             dashboardTicking = true
             dashboardHandler.postDelayed(dashboardTick, 1000L)
+        } else if (!wantDash && dashboardTicking) {
+            dashboardTicking = false
+            dashboardHandler.removeCallbacks(dashboardTick)
         }
     }
 
@@ -416,21 +460,8 @@ class MainActivity : AppCompatActivity() {
         mainTab = tab
         getSharedPreferences(PREFS_UI, MODE_PRIVATE)
             .edit().putString("main_tab", tab).apply()
-        // Hentikan tick permukaan yang ditinggalkan; renderDashboard
-        // menyalakan tick permukaan aktif.
-        liveTicking = false
-        liveHandler.removeCallbacks(liveTick)
-        dashboardTicking = false
-        dashboardHandler.removeCallbacks(dashboardTick)
         renderDashboard()
-        if (mainTab == "space" && mode() == MODE_LIVE) {
-            liveTicking = true
-            liveHandler.postDelayed(liveTick, liveIntervalMs())
-        }
-        if (mainTab == "dashboard") {
-            dashboardTicking = true
-            dashboardHandler.postDelayed(dashboardTick, 1000L)
-        }
+        syncTicks()
     }
 
     private fun refreshNavTabs() {
@@ -547,6 +578,7 @@ class MainActivity : AppCompatActivity() {
         )
         dashboardList.removeAllViews()
         dashboardRows.clear()
+        dashboardLastStatus.clear()
         for (entry in spaces) {
             val rowCard = card()
             val row = LinearLayout(this).apply {
@@ -563,6 +595,8 @@ class MainActivity : AppCompatActivity() {
             }
             texts.addView(TextView(this).apply {
                 text = entry.name
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(UiKit.TEXT))
@@ -677,39 +711,52 @@ class MainActivity : AppCompatActivity() {
                 suffix in foregroundSuffixes -> "Foreground"
                 else -> "Background"
             }
-            status.text = statusText
-            status.setTextColor(Color.parseColor(when (statusText) {
-                "Foreground" -> "#248A3D"
-                "Background" -> UiKit.ACCENT
-                else -> UiKit.MUTED
-            }))
-            status.background = UiKit.chipBg(
-                this,
-                when (statusText) {
-                    "Foreground" -> "#2634C759"
-                    "Background" -> "#1F007AFF"
-                    else -> "#EDEDF2"
-                }
-            )
-            runtime.text = if (alive && startMs in 1..now) {
+            if (dashboardLastStatus[entry.slot] != statusText) {
+                dashboardLastStatus[entry.slot] = statusText
+                status.text = statusText
+                status.setTextColor(Color.parseColor(when (statusText) {
+                    "Foreground" -> "#248A3D"
+                    "Background" -> UiKit.ACCENT
+                    else -> UiKit.MUTED
+                }))
+                status.background = UiKit.chipBg(
+                    this,
+                    when (statusText) {
+                        "Foreground" -> "#2634C759"
+                        "Background" -> "#1F007AFF"
+                        else -> "#EDEDF2"
+                    }
+                )
+                (status.parent?.parent?.parent as? View)?.alpha =
+                    if (alive) 1f else 0.45f
+            }
+            val runtimeText = if (alive && startMs in 1..now) {
                 formatRuntime(now - startMs)
             } else {
                 ""
             }
-            (status.parent?.parent?.parent as? View)?.alpha = if (alive) 1f else 0.45f
+            if (runtime.text.toString() != runtimeText) {
+                runtime.text = runtimeText
+            }
         }
         if (dashboardSummaryViews.size == 3) {
-            dashboardSummaryViews[0].text = "$active/${spaces.size}"
+            val activeText = "$active/${spaces.size}"
+            if (dashboardSummaryViews[0].text.toString() != activeText) {
+                dashboardSummaryViews[0].text = activeText
+            }
             val mem = android.app.ActivityManager.MemoryInfo()
             try {
                 am?.getMemoryInfo(mem)
             } catch (e: Exception) {
             }
             val availMb = mem.availMem / (1024 * 1024)
-            dashboardSummaryViews[1].text = if (availMb >= 1024) {
+            val ramText = if (availMb >= 1024) {
                 String.format("%.1f GB", availMb / 1024.0)
             } else {
                 "$availMb MB"
+            }
+            if (dashboardSummaryViews[1].text.toString() != ramText) {
+                dashboardSummaryViews[1].text = ramText
             }
             val guardMs = try {
                 java.io.File(filesDir, "guard-heartbeat")
@@ -718,12 +765,13 @@ class MainActivity : AppCompatActivity() {
                 0L
             }
             val guardAgeSec = if (guardMs > 0) (now - guardMs) / 1000 else -1
+            val guardText = when {
+                guardAgeSec < 0 -> "Tidak ada"
+                guardAgeSec <= 120 -> "Sehat"
+                else -> "Stall ${guardAgeSec}dtk"
+            }
             dashboardSummaryViews[2].apply {
-                text = when {
-                    guardAgeSec < 0 -> "Tidak ada"
-                    guardAgeSec <= 120 -> "Sehat"
-                    else -> "Stall ${guardAgeSec}dtk"
-                }
+                if (text.toString() != guardText) text = guardText
                 setTextColor(Color.parseColor(when {
                     guardAgeSec in 0..120 -> "#248A3D"
                     guardAgeSec > 120 -> "#C93400"
@@ -743,7 +791,7 @@ class MainActivity : AppCompatActivity() {
             spaceList.addView(spaceCard(entry))
         }
         if (spaces.size < MAX_SPACES) {
-            spaceList.addView(addSpaceCard())
+            spaceList.addView(addSpaceCard(spaces.size))
         }
     }
 
@@ -774,6 +822,8 @@ class MainActivity : AppCompatActivity() {
         }
         val name = TextView(this).apply {
             text = entry.name
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(UiKit.TEXT))
@@ -811,7 +861,7 @@ class MainActivity : AppCompatActivity() {
         return c
     }
 
-    private fun addSpaceCard(): MaterialCardView {
+    private fun addSpaceCard(spaceCount: Int): MaterialCardView {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -833,7 +883,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val hint = TextView(this).apply {
-            text = "${SpaceRegistry.load(this@MainActivity).size}/${SpaceRegistry.MAX_SPACES}"
+            text = "$spaceCount/${SpaceRegistry.MAX_SPACES}"
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.MUTED))
         }
@@ -985,6 +1035,8 @@ class MainActivity : AppCompatActivity() {
         nameRow.addView(SpaceIcon.avatar(this, entry, 28))
         nameRow.addView(TextView(this).apply {
             text = entry.name
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             textSize = 12.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(UiKit.TEXT))
@@ -1012,7 +1064,14 @@ class MainActivity : AppCompatActivity() {
             showSpaceOptions(entry)
             true
         }
-        liveTiles[entry.slot] = LiveTile(thumb, placeholder, badge, status, sub)
+        val tile = LiveTile(thumb, placeholder, badge, status, sub)
+        thumbCache[entry.slot]?.let { (mod, bmp) ->
+            tile.lastMod = mod
+            thumb.setImageBitmap(bmp)
+            thumb.visibility = View.VISIBLE
+            placeholder.visibility = View.GONE
+        }
+        liveTiles[entry.slot] = tile
         return card
     }
 
@@ -1050,6 +1109,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshLiveTiles() {
+        liveTickCount++
         val spaces = SpaceRegistry.load(this)
         val now = System.currentTimeMillis()
         var liveCount = 0
@@ -1067,7 +1127,15 @@ class MainActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 entry.url.removePrefix("https://").removePrefix("http://")
             }
-            val fileCount = try { FileStore.count(this, suffix) } catch (e: Exception) { 0 }
+            val fileCount = if (liveTickCount % 5 == 1 ||
+                !fileCountCache.containsKey(entry.slot)
+            ) {
+                val c = try { FileStore.count(this, suffix) } catch (e: Exception) { 0 }
+                fileCountCache[entry.slot] = c
+                c
+            } else {
+                fileCountCache[entry.slot] ?: 0
+            }
             val thumbFile = FileStore.liveThumbFile(this, suffix)
             val mod = if (thumbFile.exists()) thumbFile.lastModified() else 0L
             if (mod > 0 && mod != tile.lastMod) {
@@ -1077,7 +1145,8 @@ class MainActivity : AppCompatActivity() {
                 // belum berubah lagi selama decode (anti kedip/flicker).
                 val path = thumbFile.absolutePath
                 val expectMod = mod
-                Thread {
+                val slot = entry.slot
+                thumbDecodePool.execute {
                     val bmp = try {
                         BitmapFactory.decodeFile(path)
                     } catch (e: Exception) {
@@ -1086,6 +1155,10 @@ class MainActivity : AppCompatActivity() {
                     if (bmp != null) {
                         liveHandler.post {
                             if (tile.lastMod == expectMod) {
+                                val old = thumbCache.put(slot, expectMod to bmp)
+                                if (old != null && old.second !== bmp) {
+                                    old.second.recycle()
+                                }
                                 tile.preview.setImageBitmap(bmp)
                                 tile.preview.visibility = View.VISIBLE
                                 tile.placeholder.visibility = View.GONE
@@ -1104,7 +1177,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         liveHandler.post { tile.lastMod = 0L }
                     }
-                }.start()
+                }
             }
             // v0.1.35: status live dari proses Space (file
             // _live/<suffix>-status.txt: alive|dom|pixels). Tanpa file
@@ -1186,7 +1259,7 @@ class MainActivity : AppCompatActivity() {
         // v0.1.35: subtitle jujur — dulu selalu "Semua live" walau
         // ada tile skeleton / gambar basi (temuan 19 Nov 09:43).
         // Fase 6: subtitle diputuskan Rust (ui_nav::dashboard_subtitle).
-        tvSubtitle.text = try {
+        val subtitle = try {
             RustBridge.nativeUiNavDashboardSubtitle(
                 spaces.size.toLong(), liveCount.toLong(), loggedInCount.toLong()
             )
@@ -1197,8 +1270,13 @@ class MainActivity : AppCompatActivity() {
                 else -> "$liveCount dari $loggedInCount live"
             }
         }
+        if (tvSubtitle.text.toString() != subtitle) tvSubtitle.text = subtitle
         // Ringkasan notifikasi grup + status JSON untuk kontrol luar.
-        KeepAliveService.refreshSummary(this, liveCount)
+        // IPC activeNotifications hanya bila hitungan live berubah.
+        if (liveCount != lastSummaryLiveCount) {
+            lastSummaryLiveCount = liveCount
+            KeepAliveService.refreshSummary(this, liveCount)
+        }
         writeStatusJson(spaces)
     }
 

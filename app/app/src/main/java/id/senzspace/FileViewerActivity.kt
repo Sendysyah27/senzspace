@@ -34,6 +34,7 @@ class FileViewerActivity : Activity() {
     }
 
     private var videoView: VideoView? = null
+    private var shownBitmap: android.graphics.Bitmap? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -141,6 +142,17 @@ class FileViewerActivity : Activity() {
         }
     }
 
+    override fun onDestroy() {
+        try {
+            videoView?.stopPlayback()
+        } catch (e: Exception) {
+        }
+        videoView = null
+        shownBitmap?.recycle()
+        shownBitmap = null
+        super.onDestroy()
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     
@@ -161,6 +173,7 @@ class FileViewerActivity : Activity() {
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+        shownBitmap = bmp
         return ImageView(this).apply {
             setImageBitmap(bmp)
             scaleType = ImageView.ScaleType.FIT_CENTER

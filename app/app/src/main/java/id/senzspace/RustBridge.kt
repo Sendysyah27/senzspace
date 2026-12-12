@@ -11,7 +11,7 @@ package id.senzspace
  *
  * Format packed di batas JNI (lihat lib.rs):
  * - load/rename: "changed=0|1\n<json>" (baris pertama flag simpan).
- * - add: "<slot>\n<json>", atau null bila sudah 10 Space.
+ * - add: "<slot>\n<json>", atau null bila sudah 30 Space.
  * - recordFailure: "<n>|<lockout 0|1>|<lockoutUntil>|<attemptsStored>".
  */
 object RustBridge {

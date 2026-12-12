@@ -15,13 +15,20 @@ import java.util.Locale
 object CrashLog {
     private const val FOLDER = "_log-crash"
 
-
+    // Gerbang akhir v0.1.92: pasang SEKALI per proses. Dulu tiap
+    // onCreate membungkus handler lama lagi — rantai handler menumpuk
+    // (satu crash menulis N file) dan closure menangkap Activity
+    // sehingga Activity terakhir bocor seumur proses.
+    @Volatile private var installed = false
 
     fun install(ctx: Context) {
+        if (installed) return
+        installed = true
+        val appCtx = ctx.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
-                val dir = File(FileStore.rootDir(ctx), FOLDER)
+                val dir = File(FileStore.rootDir(appCtx), FOLDER)
                 dir.mkdirs()
                 // v0.1.85 (audit CODE-14): nama UNIK per crash —
                 // milidetik + 8 heks acak — supaya dua crash dalam
@@ -36,7 +43,7 @@ object CrashLog {
                 info.append("Waktu: $stamp\n")
                 info.append("HP: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} ")
                 info.append("Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n")
-                info.append("Proses: ${ctx.javaClass.simpleName} / thread: ${thread.name}\n\n")
+                info.append("Proses: ${android.os.Process.myPid()} / thread: ${thread.name}\n\n")
                 info.append(android.util.Log.getStackTraceString(error))
                 file.writeText(info.toString())
             } catch (ignored: Exception) {
