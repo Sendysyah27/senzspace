@@ -3919,12 +3919,50 @@ abstract class BrowserActivity : AppCompatActivity() {
             val host = android.net.Uri.parse(url).host ?: return
             if (!isTrapHost(host)) return
             webView.evaluateJavascript(blobInjectScript(), null)
+            // AI Studio baru mengunduh lewat File System Access API
+            // (showSaveFilePicker) yang tidak ada di WebView — klik
+            // unduh diam saja, tanpa event unduhan (log blob kosong,
+            // laporan Sendy 13 Des). Polyfill: tangkap tulisan file
+            // lalu kirim lewat jembatan unduhan yang sama.
+            webView.evaluateJavascript(SAVE_PICKER_POLYFILL, null)
         } catch (_: Exception) {
         }
     }
 
 
 
+
+    private val SAVE_PICKER_POLYFILL = """
+        (function(){
+          if (window.__senzSavePicker) return;
+          window.__senzSavePicker = true;
+          if (window.showSaveFilePicker) return;
+          window.showSaveFilePicker = async function(opts){
+            var name = (opts && opts.suggestedName) || 'download.wav';
+            try { window.SenzBlob.onBlobDiag('save-picker: ' + name, window.__senzBridgeNonce || ''); } catch(e) {}
+            var chunks = [];
+            return {
+              name: name,
+              createWritable: async function(){
+                return {
+                  write: async function(d){ chunks.push(d); },
+                  close: async function(){
+                    var blob = new Blob(chunks);
+                    var buf = await blob.arrayBuffer();
+                    var bytes = new Uint8Array(buf);
+                    var bin = '';
+                    for (var i = 0; i < bytes.length; i += 32768) {
+                      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+                    }
+                    window.SenzBlob.onBlobData(btoa(bin), name, window.__senzBridgeNonce || '');
+                  },
+                  abort: async function(){}
+                };
+              }
+            };
+          };
+        })();
+    """.trimIndent()
 
     private fun downloadBlob(dlUrl: String, fileName: String) {
         if (!::webView.isInitialized) return
