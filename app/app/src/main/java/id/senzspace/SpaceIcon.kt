@@ -176,6 +176,8 @@ object SpaceIcon {
                     Color.parseColor(if (selected) UiKit.ACCENT else UiKit.TEXT)
                 )
                 gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(0, UiKit.dp(ctx, 6), 0, 0)
             })
             cell.setOnClickListener {
@@ -198,5 +200,9 @@ object SpaceIcon {
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         UiKit.applyDialogGlassBlur(dialog)
         dialog.show()
+        // Lebar jendela eksplisit: sel grid width=0 berbobot butuh
+        // lebar induk pasti, kalau tidak dialog menyusut sempit.
+        val width = (ctx.resources.displayMetrics.widthPixels * 0.92f).toInt()
+        dialog.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 }
