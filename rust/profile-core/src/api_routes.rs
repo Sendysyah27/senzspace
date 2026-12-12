@@ -30,7 +30,7 @@ pub const DEFAULT_TTS_MODEL: &str = "Gemini 3.8 Flash Lite TTS";
 pub const DEFAULT_TTS_SPEAKER: &str = "Sadaltager";
 
 /// Kunci folder kerja yang diizinkan (cermin `FILE_KEYS` ApiServer).
-pub const FILE_KEYS: [&str; 16] = [
+pub const FILE_KEYS: [&str; 36] = [
     "space1",
     "space2",
     "space3",
@@ -41,6 +41,26 @@ pub const FILE_KEYS: [&str; 16] = [
     "space8",
     "space9",
     "space10",
+    "space11",
+    "space12",
+    "space13",
+    "space14",
+    "space15",
+    "space16",
+    "space17",
+    "space18",
+    "space19",
+    "space20",
+    "space21",
+    "space22",
+    "space23",
+    "space24",
+    "space25",
+    "space26",
+    "space27",
+    "space28",
+    "space29",
+    "space30",
     "_inbox",
     "_arsip",
     "_log-blob",
@@ -53,9 +73,9 @@ pub fn is_file_key(key: &str) -> bool {
     FILE_KEYS.contains(&key)
 }
 
-/// Suffix Space yang dikenal (slot 1..10) — dipakai validasi /thumb.
+/// Suffix Space yang dikenal (slot 1..30) — dipakai validasi /thumb.
 pub fn known_suffixes() -> Vec<String> {
-    (1..=10)
+    (1..=30)
         .map(crate::slot_registry::suffix_for_slot)
         .collect()
 }
@@ -1318,15 +1338,18 @@ mod tests {
     }
 
     #[test]
-    fn file_keys_enam_belas() {
-        assert_eq!(FILE_KEYS.len(), 16);
+    fn file_keys_tiga_puluh_enam() {
+        assert_eq!(FILE_KEYS.len(), 36);
         assert!(is_file_key("space1"));
+        assert!(is_file_key("space30"));
         assert!(is_file_key("_log-api"));
         assert!(!is_file_key("space7"));
+        assert!(!is_file_key("space31"));
         assert!(!is_file_key(""));
         assert!(known_suffixes().contains(&"aistudio".to_string()));
+        assert!(known_suffixes().contains(&"space30".to_string()));
         assert!(!known_suffixes().contains(&"space7".to_string()));
-        assert_eq!(known_suffixes().len(), 10);
+        assert_eq!(known_suffixes().len(), 30);
     }
 
     #[test]

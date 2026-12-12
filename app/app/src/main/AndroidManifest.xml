@@ -37,7 +37,7 @@
             </intent-filter>
         </activity>
 
-        <!-- S1: 7 Space, satu proses per Space, supaya
+        <!-- S1: maks 30 Space, satu proses per Space, supaya
              WebView.setDataDirectorySuffix benar-benar memisahkan
              cookie/storage antar Space. -->
         <activity
@@ -97,6 +97,126 @@
         <activity
             android:name=".Space10Activity"
             android:process=":space10"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space11Activity"
+            android:process=":space11"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space12Activity"
+            android:process=":space12"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space13Activity"
+            android:process=":space13"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space14Activity"
+            android:process=":space14"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space15Activity"
+            android:process=":space15"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space16Activity"
+            android:process=":space16"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space17Activity"
+            android:process=":space17"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space18Activity"
+            android:process=":space18"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space19Activity"
+            android:process=":space19"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space20Activity"
+            android:process=":space20"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space21Activity"
+            android:process=":space21"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space22Activity"
+            android:process=":space22"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space23Activity"
+            android:process=":space23"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space24Activity"
+            android:process=":space24"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space25Activity"
+            android:process=":space25"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space26Activity"
+            android:process=":space26"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space27Activity"
+            android:process=":space27"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space28Activity"
+            android:process=":space28"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space29Activity"
+            android:process=":space29"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
+            android:resizeableActivity="true" />
+        <activity
+            android:name=".Space30Activity"
+            android:process=":space30"
             android:exported="false"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|layoutDirection"
             android:resizeableActivity="true" />
@@ -231,6 +351,186 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Menjaga sesi dan tampilan live Space 10 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace11Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space11">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 11 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace12Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space12">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 12 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace13Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space13">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 13 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace14Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space14">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 14 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace15Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space15">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 15 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace16Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space16">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 16 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace17Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space17">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 17 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace18Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space18">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 18 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace19Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space19">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 19 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace20Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space20">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 20 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace21Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space21">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 21 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace22Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space22">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 22 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace23Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space23">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 23 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace24Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space24">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 24 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace25Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space25">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 25 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace26Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space26">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 26 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace27Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space27">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 27 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace28Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space28">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 28 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace29Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space29">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 29 tetap berjalan untuk Multi Live Display." />
+        </service>
+        <service
+            android:name=".KeepAliveSpace30Service"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":space30">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Menjaga sesi dan tampilan live Space 30 tetap berjalan untuk Multi Live Display." />
         </service>
 
         <!-- API kontrol lokal (v0.1.36): server HTTP localhost untuk

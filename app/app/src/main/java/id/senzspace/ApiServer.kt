@@ -163,6 +163,7 @@ class ApiServer(private val ctx: Context) {
         private val FILE_KEYS = setOf(
             "space1", "space2", "space3", "space4", "space5", "space6",
             "aistudio", "space8", "space9", "space10",
+            "space11", "space12", "space13", "space14", "space15", "space16", "space17", "space18", "space19", "space20", "space21", "space22", "space23", "space24", "space25", "space26", "space27", "space28", "space29", "space30",
             "_inbox", "_arsip", "_log-blob", "_log-crash", "_live",
             // v0.1.85 (audit CODE-05): log audit permintaan API.
             "_log-api"
@@ -920,7 +921,7 @@ class ApiServer(private val ctx: Context) {
             .filter { it.isNotEmpty() }
             .joinToString(",")
         val fgs = readGuardState()?.optJSONObject("fgs")?.toString()
-        val frozen = (1..10)
+        val frozen = (1..30)
             .map { SpaceRegistry.suffixForSlot(it) }
             .filter { LiveFreeze.isFrozen(ctx, it) }
             .joinToString(",")
@@ -1718,7 +1719,7 @@ class ApiServer(private val ctx: Context) {
                 }
                 // v0.1.75 (audit #5): suffix HARUS salah satu suffix
                 // Space yang dikenal — "../" tidak bisa keluar.
-                val validSuffixes = (1..10).map { SpaceRegistry.suffixForSlot(it) }.toSet()
+                val validSuffixes = (1..30).map { SpaceRegistry.suffixForSlot(it) }.toSet()
                 val file = FileStore.liveThumbFile(ctx, suffix)
                 // Lapisan kedua: containment kanonis — file WAJIB
                 // di bawah folder _live.

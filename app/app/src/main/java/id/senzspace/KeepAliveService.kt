@@ -294,6 +294,26 @@ class KeepAliveSpace6Service : KeepAliveService()
 class KeepAliveSpace8Service : KeepAliveService()
 class KeepAliveSpace9Service : KeepAliveService()
 class KeepAliveSpace10Service : KeepAliveService()
+class KeepAliveSpace11Service : KeepAliveService()
+class KeepAliveSpace12Service : KeepAliveService()
+class KeepAliveSpace13Service : KeepAliveService()
+class KeepAliveSpace14Service : KeepAliveService()
+class KeepAliveSpace15Service : KeepAliveService()
+class KeepAliveSpace16Service : KeepAliveService()
+class KeepAliveSpace17Service : KeepAliveService()
+class KeepAliveSpace18Service : KeepAliveService()
+class KeepAliveSpace19Service : KeepAliveService()
+class KeepAliveSpace20Service : KeepAliveService()
+class KeepAliveSpace21Service : KeepAliveService()
+class KeepAliveSpace22Service : KeepAliveService()
+class KeepAliveSpace23Service : KeepAliveService()
+class KeepAliveSpace24Service : KeepAliveService()
+class KeepAliveSpace25Service : KeepAliveService()
+class KeepAliveSpace26Service : KeepAliveService()
+class KeepAliveSpace27Service : KeepAliveService()
+class KeepAliveSpace28Service : KeepAliveService()
+class KeepAliveSpace29Service : KeepAliveService()
+class KeepAliveSpace30Service : KeepAliveService()
 class KeepAliveAiStudioService : KeepAliveService()
 
 /** Helper: BrowserActivity memanggil start() saat Space dibuka;
@@ -309,6 +329,26 @@ object KeepAlive {
         "space8" -> KeepAliveSpace8Service::class.java
         "space9" -> KeepAliveSpace9Service::class.java
         "space10" -> KeepAliveSpace10Service::class.java
+        "space11" -> KeepAliveSpace11Service::class.java
+        "space12" -> KeepAliveSpace12Service::class.java
+        "space13" -> KeepAliveSpace13Service::class.java
+        "space14" -> KeepAliveSpace14Service::class.java
+        "space15" -> KeepAliveSpace15Service::class.java
+        "space16" -> KeepAliveSpace16Service::class.java
+        "space17" -> KeepAliveSpace17Service::class.java
+        "space18" -> KeepAliveSpace18Service::class.java
+        "space19" -> KeepAliveSpace19Service::class.java
+        "space20" -> KeepAliveSpace20Service::class.java
+        "space21" -> KeepAliveSpace21Service::class.java
+        "space22" -> KeepAliveSpace22Service::class.java
+        "space23" -> KeepAliveSpace23Service::class.java
+        "space24" -> KeepAliveSpace24Service::class.java
+        "space25" -> KeepAliveSpace25Service::class.java
+        "space26" -> KeepAliveSpace26Service::class.java
+        "space27" -> KeepAliveSpace27Service::class.java
+        "space28" -> KeepAliveSpace28Service::class.java
+        "space29" -> KeepAliveSpace29Service::class.java
+        "space30" -> KeepAliveSpace30Service::class.java
         "aistudio" -> KeepAliveAiStudioService::class.java
         else -> KeepAliveSpace1Service::class.java
     }

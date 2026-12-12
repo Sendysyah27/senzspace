@@ -395,15 +395,15 @@ pub fn revive_decision(
 
 /// Peta service KeepAlive yang sedang foreground
 /// (`WatchdogGuardService.foregroundServiceMap`): kunci = suffix
-/// slot 1..=10 (default false); `className` diawali
+/// slot 1..=30 (default false); `className` diawali
 /// "id.senzspace.KeepAlive", suffix dari `KeepAliveAiStudioService`
 /// (aistudio) atau `KeepAliveSpace<N>Service` (regex `find`, tidak
 /// di-jangkar — dicari di mana saja dalam string). Kunci di luar
-/// 10 slot tetap ditulis (seperti `out[suffix] = true` Kotlin yang
+/// 30 slot tetap ditulis (seperti `out[suffix] = true` Kotlin yang
 /// menambah kunci baru ke MutableMap).
 pub fn foreground_service_map(services: &[SvcInfo]) -> Value {
     let mut out = serde_json::Map::new();
-    for slot in 1..=10 {
+    for slot in 1..=30 {
         out.insert(slot_registry::suffix_for_slot(slot), Value::Bool(false));
     }
     for svc in services {
@@ -635,7 +635,7 @@ pub fn consume_shed_markers(files_dir: &Path, watermark: &BTreeMap<String, i64>)
         }
     }
     // (3) Konfirmasi (JANGAN dihapus).
-    for slot in 1..=10 {
+    for slot in 1..=30 {
         let suffix = slot_registry::suffix_for_slot(slot);
         let path = files_dir.join(format!("shed-{}.json", suffix));
         if !path.is_file() {
@@ -680,9 +680,9 @@ pub fn shed_refused_marker_json(slot: i32, now_ms: i64, reason: &str) -> String 
 }
 
 /// ID notifikasi KeepAlive per suffix (`KeepAliveService`):
-/// space1..6 -> 1101..1106, aistudio -> 1107, space8 -> 1108,
-/// space9 -> 1109, space10 -> 1110, lain -> 1100 (jangan pakai
-/// hash — tabrakan ID menghapus notifikasi service lain).
+/// space<N> -> 1100+N (space1 -> 1101 .. space30 -> 1130),
+/// aistudio -> 1107, lain -> 1100 (jangan pakai hash — tabrakan ID
+/// menghapus notifikasi service lain).
 pub fn notif_id_for_suffix(suffix: &str) -> i32 {
     match suffix {
         "space1" => 1101,
@@ -695,6 +695,26 @@ pub fn notif_id_for_suffix(suffix: &str) -> i32 {
         "space8" => 1108,
         "space9" => 1109,
         "space10" => 1110,
+        "space11" => 1111,
+        "space12" => 1112,
+        "space13" => 1113,
+        "space14" => 1114,
+        "space15" => 1115,
+        "space16" => 1116,
+        "space17" => 1117,
+        "space18" => 1118,
+        "space19" => 1119,
+        "space20" => 1120,
+        "space21" => 1121,
+        "space22" => 1122,
+        "space23" => 1123,
+        "space24" => 1124,
+        "space25" => 1125,
+        "space26" => 1126,
+        "space27" => 1127,
+        "space28" => 1128,
+        "space29" => 1129,
+        "space30" => 1130,
         _ => 1100,
     }
 }
@@ -712,12 +732,32 @@ pub fn suffix_from_service_class(class_name: &str) -> Option<String> {
         "KeepAliveSpace8Service" => Some("space8".to_string()),
         "KeepAliveSpace9Service" => Some("space9".to_string()),
         "KeepAliveSpace10Service" => Some("space10".to_string()),
+        "KeepAliveSpace11Service" => Some("space11".to_string()),
+        "KeepAliveSpace12Service" => Some("space12".to_string()),
+        "KeepAliveSpace13Service" => Some("space13".to_string()),
+        "KeepAliveSpace14Service" => Some("space14".to_string()),
+        "KeepAliveSpace15Service" => Some("space15".to_string()),
+        "KeepAliveSpace16Service" => Some("space16".to_string()),
+        "KeepAliveSpace17Service" => Some("space17".to_string()),
+        "KeepAliveSpace18Service" => Some("space18".to_string()),
+        "KeepAliveSpace19Service" => Some("space19".to_string()),
+        "KeepAliveSpace20Service" => Some("space20".to_string()),
+        "KeepAliveSpace21Service" => Some("space21".to_string()),
+        "KeepAliveSpace22Service" => Some("space22".to_string()),
+        "KeepAliveSpace23Service" => Some("space23".to_string()),
+        "KeepAliveSpace24Service" => Some("space24".to_string()),
+        "KeepAliveSpace25Service" => Some("space25".to_string()),
+        "KeepAliveSpace26Service" => Some("space26".to_string()),
+        "KeepAliveSpace27Service" => Some("space27".to_string()),
+        "KeepAliveSpace28Service" => Some("space28".to_string()),
+        "KeepAliveSpace29Service" => Some("space29".to_string()),
+        "KeepAliveSpace30Service" => Some("space30".to_string()),
         _ => None,
     }
 }
 
 /// Slot dari suffix (`KeepAliveService.spaceOpenIntent`):
-/// space1..6 -> 1..6, aistudio -> 7, space8..10 -> 8..10.
+/// space<N> -> N (1..=30 kecuali 7), aistudio -> 7.
 pub fn slot_for_suffix(suffix: &str) -> Option<i32> {
     match suffix {
         "space1" => Some(1),
@@ -730,6 +770,26 @@ pub fn slot_for_suffix(suffix: &str) -> Option<i32> {
         "space8" => Some(8),
         "space9" => Some(9),
         "space10" => Some(10),
+        "space11" => Some(11),
+        "space12" => Some(12),
+        "space13" => Some(13),
+        "space14" => Some(14),
+        "space15" => Some(15),
+        "space16" => Some(16),
+        "space17" => Some(17),
+        "space18" => Some(18),
+        "space19" => Some(19),
+        "space20" => Some(20),
+        "space21" => Some(21),
+        "space22" => Some(22),
+        "space23" => Some(23),
+        "space24" => Some(24),
+        "space25" => Some(25),
+        "space26" => Some(26),
+        "space27" => Some(27),
+        "space28" => Some(28),
+        "space29" => Some(29),
+        "space30" => Some(30),
         _ => None,
     }
 }
@@ -1268,7 +1328,8 @@ mod tests {
         assert_eq!(m.get("space9").and_then(|v| v.as_bool()), Some(true));
         assert_eq!(m.get("space2").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(m.get("space10").and_then(|v| v.as_bool()), Some(false));
-        assert_eq!(m.as_object().map(|o| o.len()), Some(10));
+        assert_eq!(m.get("space30").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(m.as_object().map(|o| o.len()), Some(30));
     }
 
     // ---- guard state ----
@@ -1410,6 +1471,8 @@ mod tests {
         assert_eq!(notif_id_for_suffix("aistudio"), 1107);
         assert_eq!(notif_id_for_suffix("space8"), 1108);
         assert_eq!(notif_id_for_suffix("space10"), 1110);
+        assert_eq!(notif_id_for_suffix("space11"), 1111);
+        assert_eq!(notif_id_for_suffix("space30"), 1130);
         assert_eq!(notif_id_for_suffix("space"), 1100);
         assert_eq!(notif_id_for_suffix(""), 1100);
     }
@@ -1424,10 +1487,15 @@ mod tests {
             suffix_from_service_class("KeepAliveAiStudioService").as_deref(),
             Some("aistudio")
         );
+        assert_eq!(
+            suffix_from_service_class("KeepAliveSpace30Service").as_deref(),
+            Some("space30")
+        );
         assert_eq!(suffix_from_service_class("ApiService"), None);
         assert_eq!(slot_for_suffix("space1"), Some(1));
         assert_eq!(slot_for_suffix("aistudio"), Some(7));
         assert_eq!(slot_for_suffix("space10"), Some(10));
+        assert_eq!(slot_for_suffix("space30"), Some(30));
         assert_eq!(slot_for_suffix("space"), None);
     }
 

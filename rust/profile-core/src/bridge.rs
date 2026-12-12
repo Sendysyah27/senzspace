@@ -343,7 +343,7 @@ pub fn guard_revive_plan(decision_json: &str) -> String {
     format!("{}|{}|{}", queue, held, revive)
 }
 
-/// Parse objek JSON fgs -> packed "suffix|0/1" per baris, slot 1..10
+/// Parse objek JSON fgs -> packed "suffix|0/1" per baris, slot 1..30
 /// default false (`WatchdogGuardService.parseFgsJson`).
 /// `suffix_for_slot` diberikan Kotlin sebagai CSV "space1,...,aistudio".
 pub fn guard_parse_fgs(json: &str, suffix_csv: &str) -> String {
@@ -803,7 +803,7 @@ mod tests {
             "1|space2,space3|2"
         );
         // Slot 0 dan 11 LOLOS filter (hanya negatif yang dibuang —
-        // tidak ada batas atas; revive dari Rust selalu 1..10).
+        // tidak ada batas atas; revive dari Rust selalu 1..30).
         assert_eq!(guard_revive_plan("{\"queue\":[0,11],\"held\":\"\",\"revive\":[]}"), "0,11||");
         // Antrian kosong + revive saja; kunci hilang -> kosong.
         assert_eq!(guard_revive_plan("{\"revive\":[5]}"), "||5");

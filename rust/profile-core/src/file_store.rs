@@ -58,6 +58,26 @@ pub fn folders() -> Vec<Folder> {
         Folder::new("space8", "Space 8", "#A78BFA"),
         Folder::new("space9", "Space 9", "#22D3EE"),
         Folder::new("space10", "Space 10", "#FB7185"),
+        Folder::new("space11", "Space 11", "#5B5BD6"),
+        Folder::new("space12", "Space 12", "#0EA5A5"),
+        Folder::new("space13", "Space 13", "#E07A5F"),
+        Folder::new("space14", "Space 14", "#E5B567"),
+        Folder::new("space15", "Space 15", "#7BC47F"),
+        Folder::new("space16", "Space 16", "#D66BA5"),
+        Folder::new("space17", "Space 17", "#38BDF8"),
+        Folder::new("space18", "Space 18", "#A78BFA"),
+        Folder::new("space19", "Space 19", "#22D3EE"),
+        Folder::new("space20", "Space 20", "#FB7185"),
+        Folder::new("space21", "Space 21", "#5B5BD6"),
+        Folder::new("space22", "Space 22", "#0EA5A5"),
+        Folder::new("space23", "Space 23", "#E07A5F"),
+        Folder::new("space24", "Space 24", "#E5B567"),
+        Folder::new("space25", "Space 25", "#7BC47F"),
+        Folder::new("space26", "Space 26", "#D66BA5"),
+        Folder::new("space27", "Space 27", "#38BDF8"),
+        Folder::new("space28", "Space 28", "#A78BFA"),
+        Folder::new("space29", "Space 29", "#22D3EE"),
+        Folder::new("space30", "Space 30", "#FB7185"),
         Folder::new("_inbox", "_Inbox-Bersama", "#8A94A6"),
         Folder::new("_arsip", "_Arsip-Episode", "#8A94A6"),
         Folder::new("_log-crash", "_Log-Crash", "#8A94A6"),
@@ -772,13 +792,15 @@ mod tests {
     }
 
     #[test]
-    fn folders_enam_belas_kunci_benar() {
+    fn folders_tiga_puluh_enam_kunci_benar() {
         let f = folders();
-        assert_eq!(f.len(), 16);
+        assert_eq!(f.len(), 36);
         assert_eq!(f[0].key, "space1");
         assert_eq!(f[6].key, "aistudio");
-        assert_eq!(f[15].key, "_live");
+        assert_eq!(f[29].key, "space30");
+        assert_eq!(f[35].key, "_live");
         assert_eq!(folder_by_key("space9").unwrap().name, "Space 9");
+        assert_eq!(folder_by_key("space30").unwrap().name, "Space 30");
         assert!(folder_by_key("tidak-ada").is_none());
     }
 

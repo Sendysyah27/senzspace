@@ -1,17 +1,17 @@
 //! SenzSpace profile-core (S0).
 //!
 //! Registry Space (= Profile). Aturan yang ditegakkan di sini, bukan cuma di UI:
-//! - total Space aktif maksimal 10 (D1, terkunci)
+//! - total Space aktif maksimal 30 (D1, terkunci)
 //! - preset awal 7 Space: Claude 1-6 + AI Studio (D2, terkunci)
-//! - hapus Space membebaskan slotnya; Space ke-11 ditolak dengan error jelas.
+//! - hapus Space membebaskan slotnya; Space ke-31 ditolak dengan error jelas.
 //!
 //! Sesi login sendiri TIDAK disimpan di crate ini — sesi hidup di WebView
 //! Android per Space (data directory terpisah per proses). Crate ini hanya
 //! mengatur registry, nama, warna, situs utama, dan batas jumlah Space.
 //!
 //! Modul fase 1 (cermin persis kode Kotlin Android):
-//! - [`slot_registry`]: registry per nomor slot 1..=10 + JSON
-//!   SharedPreferences + migrasi slot 9-10 (sumber kebenaran untuk
+//! - [`slot_registry`]: registry per nomor slot 1..=30 + JSON
+//!   SharedPreferences (sumber kebenaran untuk
 //!   `SpaceRegistry.kt`).
 //! - [`space_status`]: file status per Space di filesDir
 //!   (`SpaceStatus.kt`).
@@ -85,7 +85,7 @@ pub mod ui_nav;
 pub mod ui_settings;
 
 /// Batas maksimal Space (D1).
-pub const MAX_SPACES: usize = 10;
+pub const MAX_SPACES: usize = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Space {
@@ -136,7 +136,7 @@ pub enum RegistryError {
 impl std::fmt::Display for RegistryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RegistryError::MaxSpacesReached => write!(f, "Maksimal 10 Space"),
+            RegistryError::MaxSpacesReached => write!(f, "Maksimal 30 Space"),
             RegistryError::DuplicateId => write!(f, "Space dengan id itu sudah ada"),
             RegistryError::NotFound => write!(f, "Space tidak ditemukan"),
         }
@@ -216,9 +216,9 @@ mod tests {
     }
 
     #[test]
-    fn bisa_tambah_sampai_sepuluh_lalu_ditolak() {
+    fn bisa_tambah_sampai_tiga_puluh_lalu_ditolak() {
         let mut r = Registry::new();
-        for i in 8..=10 {
+        for i in 8..=30 {
             assert!(r
                 .add(Space::new(
                     &format!("extra-{}", i),
@@ -228,17 +228,17 @@ mod tests {
                 ))
                 .is_ok());
         }
-        assert_eq!(r.count(), 10);
+        assert_eq!(r.count(), 30);
         assert!(!r.can_add());
         let err = r
             .add(Space::new(
-                "extra-11",
-                "Extra 11",
+                "extra-31",
+                "Extra 31",
                 "#000000",
                 "https://example.com",
             ))
             .unwrap_err();
-        assert_eq!(err.to_string(), "Maksimal 10 Space");
+        assert_eq!(err.to_string(), "Maksimal 30 Space");
     }
 
     #[test]

@@ -14,7 +14,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.card.MaterialCardView
 
-// Tambah Space (mockup v2 layar 04): nama + preset situs + warna, maks 10 (D1).
+// Tambah Space (mockup v2 layar 04): nama + preset situs + warna, maks 30 (D1).
 // Desain: label 12sp/700 kapital margin-bawah 6dp, input radius 12dp
 // pad 11×13dp 13.5sp, chip preset 36dp, titik warna Ø34dp gap 10dp,
 // CTA 52dp radius 14dp 15sp/800. "Buat Space & Login" langsung membuka
@@ -37,6 +37,11 @@ class AddSpaceActivity : AppCompatActivity() {
         requestedOrientation =
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         CrashLog.install(this)
+        // Warna default siklus palette (Space ke-11+ tidak selalu
+        // warna pertama); pengguna tetap bisa memilih manual.
+        selectedColor = SpaceRegistry.PALETTE[
+            SpaceRegistry.load(this).size % SpaceRegistry.PALETTE.size
+        ]
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -56,7 +61,7 @@ class AddSpaceActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 8)
         }
         val sub = TextView(this).apply {
-            text = "Satu akun = satu Space. Maksimal 10 Space (D1)."
+            text = "Satu akun = satu Space. Maksimal 30 Space (D1)."
             textSize = 12f
             setTextColor(Color.parseColor("#8A94A6"))
             setPadding(0, 0, 0, 32)
@@ -198,7 +203,7 @@ class AddSpaceActivity : AppCompatActivity() {
             }
             val entry = SpaceRegistry.add(this, name, selectedColor, url!!)
             if (entry == null) {
-                Toast.makeText(this, "Maksimal 10 Space", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Maksimal 30 Space", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             FileStore.ensure(this)

@@ -5,12 +5,13 @@
 //! `[{"slot":1,"name":"Claude 1","color":"#5B5BD6","url":"https://claude.ai","preset":true}, ...]`
 //!
 //! Aturan (sumber kebenaran di sini, bukan di Kotlin):
-//! - maks 10 Space (D1); tambah = slot kosong pertama 1..=10.
+//! - maks 30 Space (D1); tambah = slot kosong pertama 1..=30.
 //! - seed 9 entri (Claude 1-6 + AI Studio + YT Studio slot 9-10,
-//!   v0.1.58). Slot 8 (Transkrip) HANYA ada di install lama — seed
-//!   TIDAK menciptakannya, sama seperti Kotlin.
-//! - migrasi satu-kali (idempotent): tambah entri YT Studio HANYA bila
-//!   slot 9/10 kosong; JANGAN PERNAH menimpa entri yang sudah ada.
+//!   v0.1.58) HANYA untuk install baru (belum ada simpanan). Slot 8
+//!   (Transkrip) HANYA ada di install lama — seed TIDAK
+//!   menciptakannya, sama seperti Kotlin.
+//! - TIDAK ada migrasi/re-seed saat load: Space yang dihapus pengguna
+//!   (termasuk preset slot 9/10) tidak pernah dihidupkan lagi.
 //! - hapus membebaskan slotnya; rename diam bila slot tidak ada.
 //!
 //! Perilaku gagal-parse: seperti Kotlin — JSON rusak -> kembali ke seed
@@ -24,7 +25,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Batas maksimal Space (D1) — sama dengan `SpaceRegistry.MAX_SPACES`.
-pub const MAX_SPACES: usize = 10;
+pub const MAX_SPACES: usize = 30;
 
 /// Satu entri Space. Urutan field = urutan kunci JSON org.json
 /// (slot, name, color, url, preset).
@@ -136,8 +137,9 @@ fn sort_entries(entries: &mut [SlotEntry]) {
 /// - `None` -> seed, `changed = true` (pemanggil menyimpan).
 /// - parse gagal -> seed, `changed = false` (pemanggil TIDAK menyimpan,
 ///   sama seperti Kotlin: seed dikembalikan tanpa save).
-/// - parse OK -> urut per slot + migrasi slot 9/10 yang kosong;
-///   `changed = true` hanya bila ada entri yang ditambahkan.
+/// - parse OK -> urut per slot apa adanya, `changed = false`. TIDAK
+///   ada re-seed/migrasi: slot kosong (mis. preset yang dihapus
+///   pengguna) tetap kosong.
 pub fn load_effective(raw: Option<&str>) -> (String, bool) {
     let Some(raw) = raw else {
         return (seed_json(), true);
@@ -147,20 +149,10 @@ pub fn load_effective(raw: Option<&str>) -> (String, bool) {
         Err(_) => return (seed_json(), false),
     };
     sort_entries(&mut entries);
-    let used: std::collections::HashSet<i32> = entries.iter().map(|e| e.slot).collect();
-    let missing: Vec<SlotEntry> = yt_studio_entries()
-        .into_iter()
-        .filter(|e| !used.contains(&e.slot))
-        .collect();
-    if missing.is_empty() {
-        return (serialize_entries(&entries), false);
-    }
-    entries.extend(missing);
-    sort_entries(&mut entries);
-    (serialize_entries(&entries), true)
+    (serialize_entries(&entries), false)
 }
 
-/// Tambah Space di slot kosong pertama. `None` bila sudah 10 Space
+/// Tambah Space di slot kosong pertama. `None` bila sudah 30 Space
 /// (atau tidak ada slot kosong — mis. duplikat slot di simpanan).
 /// Kembalikan `(slot_yang_dipakai, json_baru)`.
 /// JSON rusak -> diperlakukan sebagai seed (seperti `load()` Kotlin
@@ -209,8 +201,9 @@ pub fn find_by_suffix(json: &str, suffix: &str) -> Option<SlotEntry> {
 
 
 /// Nama kelas Activity sederhana untuk slot — cermin
-/// `SpaceRegistry.activityForSlot` Kotlin (tanpa `else` yang jatuh
-/// ke Space10Activity untuk nilai di luar 1..=9, persis Kotlin).
+/// `SpaceRegistry.activityForSlot` Kotlin. Slot 7 = AiStudioActivity,
+/// slot 1..=30 lainnya = Space<N>Activity; nilai di luar itu jatuh
+/// ke Space10Activity (fallback lama, persis Kotlin).
 pub fn activity_simple_name(slot: i64) -> &'static str {
     match slot {
         1 => "Space1Activity",
@@ -222,6 +215,27 @@ pub fn activity_simple_name(slot: i64) -> &'static str {
         7 => "AiStudioActivity",
         8 => "Space8Activity",
         9 => "Space9Activity",
+        10 => "Space10Activity",
+        11 => "Space11Activity",
+        12 => "Space12Activity",
+        13 => "Space13Activity",
+        14 => "Space14Activity",
+        15 => "Space15Activity",
+        16 => "Space16Activity",
+        17 => "Space17Activity",
+        18 => "Space18Activity",
+        19 => "Space19Activity",
+        20 => "Space20Activity",
+        21 => "Space21Activity",
+        22 => "Space22Activity",
+        23 => "Space23Activity",
+        24 => "Space24Activity",
+        25 => "Space25Activity",
+        26 => "Space26Activity",
+        27 => "Space27Activity",
+        28 => "Space28Activity",
+        29 => "Space29Activity",
+        30 => "Space30Activity",
         _ => "Space10Activity",
     }
 }
@@ -298,38 +312,30 @@ mod tests {
     }
 
     #[test]
-    fn migrasi_slot_9_10_tambah_yang_kosong_saja() {
-        // Registry lama: 8 entri (1-7 + slot 8 Transkrip, warna duplikat).
+    fn load_tidak_reseed_slot_9_10_yang_kosong() {
+        // Registry tanpa slot 9/10 (preset sudah dihapus pengguna):
+        // load TIDAK menambah apa pun, changed=false.
         let lama = r##"[{"slot":1,"name":"Claude 1","color":"#5B5BD6","url":"https://claude.ai","preset":true},{"slot":2,"name":"Claude 2","color":"#0EA5A5","url":"https://claude.ai","preset":true},{"slot":3,"name":"Claude 3","color":"#E07A5F","url":"https://claude.ai","preset":true},{"slot":4,"name":"Claude 4","color":"#E5B567","url":"https://claude.ai","preset":true},{"slot":5,"name":"Claude 5","color":"#7BC47F","url":"https://claude.ai","preset":true},{"slot":6,"name":"Claude 6","color":"#D66BA5","url":"https://claude.ai","preset":true},{"slot":7,"name":"AI Studio","color":"#38BDF8","url":"https://aistudio.google.com","preset":true},{"slot":8,"name":"Transkrip","color":"#E5B567","url":"https://turboscribe.ai","preset":true}]"##;
         let (json, changed) = load_effective(Some(lama));
-        assert!(changed);
+        assert!(!changed, "load tidak boleh re-seed preset yang dihapus");
         let entries = parse_entries(&json).unwrap();
-        assert_eq!(entries.len(), 10);
+        assert_eq!(entries.len(), 8);
+        assert!(entries.iter().all(|e| e.slot != 9 && e.slot != 10));
         // Slot 8 Transkrip TIDAK disentuh (nama + warna duplikat utuh).
         let s8 = entries.iter().find(|e| e.slot == 8).unwrap();
         assert_eq!(s8.name, "Transkrip");
         assert_eq!(s8.color, "#E5B567");
         assert_eq!(s8.url, "https://turboscribe.ai");
-        // Slot 9-10 ditambahkan.
-        assert_eq!(
-            entries.iter().find(|e| e.slot == 9).unwrap().name,
-            "YT Studio"
-        );
-        assert_eq!(
-            entries.iter().find(|e| e.slot == 10).unwrap().name,
-            "YT Studio 2"
-        );
-        // Idempotent: load kedua tidak berubah lagi.
+        // Load kedua juga diam.
         let (json2, changed2) = load_effective(Some(&json));
         assert!(!changed2);
         assert_eq!(json2, json);
     }
 
     #[test]
-    fn migrasi_tidak_menimpa_slot_9_yang_sudah_diubah_user() {
+    fn load_tidak_menimpa_slot_9_yang_sudah_diubah_user() {
         let custom = r##"[{"slot":9,"name":"Studio Gue","color":"#111111","url":"https://example.com","preset":false},{"slot":10,"name":"YT Studio 2","color":"#22D3EE","url":"https://studio.youtube.com","preset":true}]"##;
         let (json, changed) = load_effective(Some(custom));
-        // Slot 9 sudah ada -> tidak ditimpa; slot 10 sudah ada -> tidak ada yang ditambah.
         assert!(!changed);
         let entries = parse_entries(&json).unwrap();
         let s9 = entries.iter().find(|e| e.slot == 9).unwrap();
@@ -338,22 +344,34 @@ mod tests {
     }
 
     #[test]
-    fn migrasi_hanya_tambah_slot_yang_kosong() {
-        // Hanya slot 9 ada (custom), slot 10 kosong -> tambah slot 10 saja.
-        let custom = r##"[{"slot":9,"name":"Studio Gue","color":"#111111","url":"https://example.com","preset":false}]"##;
-        let (json, changed) = load_effective(Some(custom));
-        assert!(changed);
-        let entries = parse_entries(&json).unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].slot, 9);
-        assert_eq!(entries[1].slot, 10);
-        assert_eq!(entries[1].name, "YT Studio 2");
+    fn hapus_preset_9_10_permanen_tidak_hidup_lagi_saat_load() {
+        // Hapus kedua preset YT Studio dari seed, lalu load: tetap hilang.
+        let json = remove_entry(&seed_json(), 9);
+        let json = remove_entry(&json, 10);
+        assert_eq!(parse_entries(&json).unwrap().len(), 7);
+        let (loaded, changed) = load_effective(Some(&json));
+        assert!(!changed);
+        let entries = parse_entries(&loaded).unwrap();
+        assert_eq!(entries.len(), 7);
+        assert!(entries.iter().all(|e| e.slot != 9 && e.slot != 10));
     }
 
     #[test]
-    fn tambah_isi_slot_kosong_pertama_dan_tolak_ke_11() {
+    fn load_registry_kosong_tetap_kosong_tidak_reseed() {
+        // Pengguna menghapus SEMUA Space: simpanan "[]" bukan install
+        // baru — load tidak boleh mengembalikan seed.
+        let (json, changed) = load_effective(Some("[]"));
+        assert!(!changed);
+        assert_eq!(parse_entries(&json).unwrap().len(), 0);
+        // Tambah dari kosong mulai lagi dari slot 1.
+        let (slot, _) = add_entry(&json, "Baru", "#5B5BD6", "https://claude.ai").unwrap();
+        assert_eq!(slot, 1);
+    }
+
+    #[test]
+    fn tambah_isi_slot_kosong_pertama_sampai_30_lalu_tolak_ke_31() {
         // Seed 9 entri -> slot kosong pertama = 8.
-        let (slot, json) = add_entry(&seed_json(), "Baru", "#FB7185", "https://example.com")
+        let (slot, mut json) = add_entry(&seed_json(), "Baru", "#FB7185", "https://example.com")
             .expect("slot 8 kosong");
         assert_eq!(slot, 8);
         let entries = parse_entries(&json).unwrap();
@@ -361,16 +379,31 @@ mod tests {
         let baru = entries.iter().find(|e| e.slot == 8).unwrap();
         assert_eq!(baru.name, "Baru");
         assert!(!baru.preset);
-        // Sudah 10 -> tambah lagi ditolak.
-        assert!(add_entry(&json, "Lagi", "#FB7185", "https://example.com").is_none());
+        // Isi terus sampai 30 Space: slot 11..=30 terpakai berurutan.
+        for expect_slot in 11..=30 {
+            let (slot, next) =
+                add_entry(&json, "Lagi", "#FB7185", "https://example.com")
+                    .expect("masih di bawah cap 30");
+            assert_eq!(slot, expect_slot);
+            json = next;
+        }
+        assert_eq!(parse_entries(&json).unwrap().len(), 30);
+        // Space ke-31 ditolak.
+        assert!(add_entry(&json, "Lebih", "#FB7185", "https://example.com").is_none());
     }
 
     #[test]
     fn tambah_ditolak_bila_duplikat_slot_memenuhi_kuota() {
-        // 10 entri tapi slot 3 kosong (duplikat slot 1) -> size>=10 tetap tolak,
-        // sama seperti Kotlin (cek list.size dulu).
-        let dup = r##"[{"slot":1,"name":"A","color":"#111111","url":"https://a.com","preset":false},{"slot":1,"name":"B","color":"#111111","url":"https://a.com","preset":false},{"slot":2,"name":"C","color":"#111111","url":"https://a.com","preset":false},{"slot":4,"name":"D","color":"#111111","url":"https://a.com","preset":false},{"slot":5,"name":"E","color":"#111111","url":"https://a.com","preset":false},{"slot":6,"name":"F","color":"#111111","url":"https://a.com","preset":false},{"slot":7,"name":"G","color":"#111111","url":"https://a.com","preset":false},{"slot":8,"name":"H","color":"#111111","url":"https://a.com","preset":false},{"slot":9,"name":"I","color":"#111111","url":"https://a.com","preset":false},{"slot":10,"name":"J","color":"#111111","url":"https://a.com","preset":false}]"##;
-        assert!(add_entry(dup, "K", "#111111", "https://a.com").is_none());
+        // 30 entri tapi satu slot kosong (duplikat slot 1) -> size>=30
+        // tetap tolak, sama seperti Kotlin (cek list.size dulu).
+        let mut entries: Vec<SlotEntry> = (1..=30)
+            .filter(|s| *s != 3)
+            .map(|s| SlotEntry::new(s, "X", "#111111", "https://a.com", false))
+            .collect();
+        entries.push(SlotEntry::new(1, "Dup", "#111111", "https://a.com", false));
+        assert_eq!(entries.len(), 30);
+        let dup = serialize_entries(&entries);
+        assert!(add_entry(&dup, "K", "#111111", "https://a.com").is_none());
     }
 
     #[test]
@@ -411,6 +444,8 @@ mod tests {
         assert_eq!(suffix_for_slot(1), "space1");
         assert_eq!(suffix_for_slot(7), "aistudio");
         assert_eq!(suffix_for_slot(10), "space10");
+        assert_eq!(suffix_for_slot(11), "space11");
+        assert_eq!(suffix_for_slot(30), "space30");
     }
 
     #[test]
@@ -441,8 +476,10 @@ mod tests {
         assert_eq!(activity_simple_name(7), "AiStudioActivity");
         assert_eq!(activity_simple_name(9), "Space9Activity");
         assert_eq!(activity_simple_name(10), "Space10Activity");
+        assert_eq!(activity_simple_name(11), "Space11Activity");
+        assert_eq!(activity_simple_name(30), "Space30Activity");
         assert_eq!(activity_simple_name(0), "Space10Activity");
-        assert_eq!(activity_simple_name(11), "Space10Activity");
+        assert_eq!(activity_simple_name(31), "Space10Activity");
     }
 
     #[test]

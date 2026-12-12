@@ -1,7 +1,7 @@
 //! senzspace-core — jembatan JNI fase 0 + fase 1 rewrite Rust.
 //!
 //! Crate ini membungkus `profile-core` (sumber kebenaran aturan Space:
-//! maks 10, preset 7) dan mengeksposnya ke Kotlin lewat JNI.
+//! maks 30, preset 7) dan mengeksposnya ke Kotlin lewat JNI.
 //!
 //! Fase 0 = aditif saja: dua native method minimal yang membuktikan
 //! logika Rust benar-benar kepanggil dari Kotlin, tanpa ubah perilaku:

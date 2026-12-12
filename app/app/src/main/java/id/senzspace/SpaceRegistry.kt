@@ -5,15 +5,14 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Registry Space (S1 CRUD, D1–D2): daftar Space tersimpan, maks 10.
-// Slot 1-10 = proses + direktori data WebView tetap (space1..space6,
-// aistudio untuk slot 7, space8..space10). Nama/warna/URL bisa diubah;
+// Registry Space (S1 CRUD, D1–D2): daftar Space tersimpan, maks 30.
+// Slot 1-30 = proses + direktori data WebView tetap (space1..space6,
+// aistudio untuk slot 7, space8..space30). Nama/warna/URL bisa diubah;
 // preset 9 (Claude 1-6 + AI Studio + YT Studio slot 9-10, sejak
-// v0.1.58) juga boleh diubah/dihapus
-// (D2). Sejak v0.1.58 SEMUA 10 slot terisi — tambah Space baru butuh
-// perubahan aturan D1 (maks 10), bukan sekadar tambah preset.
+// v0.1.58) juga boleh diubah/dihapus permanen (D2) — load TIDAK
+// pernah re-seed preset yang sudah dihapus.
 // Disimpan sebagai JSON di SharedPreferences — BUKAN sesi/secret, hanya
-// nama + warna + URL. Aturan maks 10 (D1): sumber kebenaran adalah Rust
+// nama + warna + URL. Aturan maks 30 (D1): sumber kebenaran adalah Rust
 // profile-core (slot_registry); fungsi publik di sini mendelegasikan ke
 // RustBridge; bila native gagal (loadLibrary gagal /
 // UnsatisfiedLinkError / exception apa pun) pakai default aman
@@ -21,7 +20,7 @@ import org.json.JSONObject
 object SpaceRegistry {
     private const val PREFS = "senzspace_registry"
     private const val KEY_SPACES = "spaces_json"
-    const val MAX_SPACES = 10
+    const val MAX_SPACES = 30
 
     data class SpaceEntry(
         val slot: Int,
@@ -51,7 +50,7 @@ object SpaceRegistry {
             RustBridge.nativeRegistryActivitySimpleName(slot)
         } catch (t: Throwable) { null } ?: when (slot) {
             7 -> "AiStudioActivity"
-            in 1..9 -> "Space${slot}Activity"
+            in 1..30 -> "Space${slot}Activity"
             else -> "Space10Activity"
         }
         return Class.forName("id.senzspace.$simple")
@@ -60,7 +59,7 @@ object SpaceRegistry {
     // v0.1.58: preset YT Studio slot 9-10.
     // Warna = 2 warna PALETTE pertama yang belum terpakai (slot 1-7 pakai
     // 7 warna pertama; slot 8 Transkrip menduplikasi #E5B567 milik slot 4).
-    // Aturan Space (maks 10, preset) sumber kebenarannya Rust profile-core;
+    // Aturan Space (maks 30, preset) sumber kebenarannya Rust profile-core;
     // entri ini cermin di shell, sama seperti preset lain di seed().
     private val YT_STUDIO_ENTRIES = listOf(
         SpaceEntry(9, "YT Studio", "#A78BFA", "https://studio.youtube.com", true),
@@ -188,7 +187,7 @@ object SpaceRegistry {
         }
     }
 
-    /** Tambah Space di slot kosong pertama. Null bila sudah 10 Space. */
+    /** Tambah Space di slot kosong pertama. Null bila sudah 30 Space. */
     fun add(ctx: Context, name: String, color: String, url: String): SpaceEntry? {
         return try {
             val json = loadJsonViaRust(ctx)

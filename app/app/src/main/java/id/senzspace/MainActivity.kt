@@ -33,13 +33,13 @@ import com.google.android.material.card.MaterialCardView
 // BrowserActivity tiap halaman selesai dimuat (1 = login, 0 = belum).
 // (SharedPreferences TIDAK dipakai untuk status: tiap Space jalan di proses
 // berbeda dan cache prefs antar proses bisa basi; file dibaca segar.)
-// Aturan maks 10 Space (D1): sumber kebenaran = Rust profile-core.
+// Aturan maks 30 Space (D1): sumber kebenaran = Rust profile-core.
 // PERBAIKAN PRESISI (mockup v2):
 // ukuran px hardcode lama (mis. padding 32, radius 36f) diganti dp() yang
 // benar — di HP density ~2.6, 32px cuma ~12dp padahal mockup minta 16dp.
 class MainActivity : AppCompatActivity() {
     companion object {
-        const val MAX_SPACES = 10
+        const val MAX_SPACES = 30
         const val EXTRA_URL = "extra_url"
         const val EXTRA_CLEAR_DATA = "extra_clear_data"
         // v0.1.31: suffix target clear (dicek BrowserActivity sebelum

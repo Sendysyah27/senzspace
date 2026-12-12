@@ -659,17 +659,17 @@ class WatchdogGuardService : Service() {
         }
     }
 
-    /** Parse objek JSON fgs -> Map (default false per slot 1..10). */
-    /** Parse objek JSON fgs -> Map (default false per slot 1..10). */
+    /** Parse objek JSON fgs -> Map (default false per slot 1..30). */
+    /** Parse objek JSON fgs -> Map (default false per slot 1..30). */
     private fun parseFgsJson(json: String): Map<String, Boolean> {
         // Fase 7: pemetaan diputuskan Rust ("suffix|0/1" per baris);
         // JSON rusak -> semua false (konsumen memakai ?: false,
         // jadi sama dengan map kosong untuk semua pembaca).
-        val suffixCsv = (1..10).joinToString(",") { SpaceRegistry.suffixForSlot(it) }
+        val suffixCsv = (1..30).joinToString(",") { SpaceRegistry.suffixForSlot(it) }
         val packed = try {
             RustBridge.nativeBridgeGuardParseFgs(json, suffixCsv)
         } catch (t: Throwable) {
-            return (1..10).associate { SpaceRegistry.suffixForSlot(it) to false }
+            return (1..30).associate { SpaceRegistry.suffixForSlot(it) to false }
         }
         val out = mutableMapOf<String, Boolean>()
         for (line in packed.split("\n")) {
