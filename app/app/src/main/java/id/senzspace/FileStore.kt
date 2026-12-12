@@ -103,8 +103,15 @@ object FileStore {
      *  Nama folder Space mengikuti nama di registry. Filter
      *  diputuskan Rust (file_store::visible_folders); fallback
      *  filter yang sama atas FOLDERS bila native gagal. */
-    fun visibleFolders(ctx: Context): List<Folder> {
-        val entries = SpaceRegistry.load(ctx)
+    fun visibleFolders(ctx: Context): List<Folder> =
+        visibleFolders(ctx, SpaceRegistry.load(ctx))
+
+    /** Sama seperti visibleFolders(ctx) tetapi registry sudah dibaca
+     *  pemanggil — daftar folder FM membaca registry sekali saja. */
+    fun visibleFolders(
+        ctx: Context,
+        entries: List<SpaceRegistry.SpaceEntry>
+    ): List<Folder> {
         val suffixes = entries.map { SpaceRegistry.suffixForSlot(it.slot) }
         val nameBySuffix = entries.associate {
             SpaceRegistry.suffixForSlot(it.slot) to it.name

@@ -29,20 +29,12 @@ object RustBridge {
 
     // ---- Fase 1: registry (profile-core slot_registry) ----
 
-    /** JSON seed registry (9 entri: Claude 1-6 + AI Studio + YT 9-10). */
-    @JvmStatic
-    external fun nativeRegistrySeedJson(): String
-
     /**
      * Registry efektif dari JSON tersimpan (`raw` null = belum ada simpanan).
      * Balik "changed=0|1\n<json>"; null hanya bila argumen bukan string.
      */
     @JvmStatic
     external fun nativeRegistryLoad(raw: String?): String
-
-    /** Tambah Space di slot kosong pertama. Balik "<slot>\n<json>", null bila penuh. */
-    @JvmStatic
-    external fun nativeRegistryAdd(json: String, name: String, color: String, url: String): String?
 
     /** Tambah Space dengan ikon. Balik "<slot>\n<json>", null bila penuh. */
     @JvmStatic
@@ -102,10 +94,6 @@ object RustBridge {
     @JvmStatic
     external fun nativeLockRecordFailure(attempts: Int, nowMs: Long): String
 
-    /** Sisa percobaan (MAX_ATTEMPTS - attempts). */
-    @JvmStatic
-    external fun nativeLockAttemptsLeft(attempts: Int): Int
-
     /** Terkunci bila nowMs < lockoutUntil. */
     @JvmStatic
     external fun nativeLockIsLockedOut(nowMs: Long, lockoutUntil: Long): Boolean
@@ -139,10 +127,6 @@ object RustBridge {
     /** JSON array FileMeta — folder dulu (A-Z), lalu file terbaru dulu. */
     @JvmStatic
     external fun nativeFsListEntries(dir: String): String
-
-    /** JSON object FileMeta file terbaru, atau null bila tidak ada file. */
-    @JvmStatic
-    external fun nativeFsNewestFile(root: String, key: String): String?
 
     /** Nama file aman sebagai SATU nama file (tanpa / \ .. CR LF " NUL). */
     @JvmStatic
@@ -228,15 +212,7 @@ object RustBridge {
     @JvmStatic
     external fun nativeFsResolveUnderRoot(root: String, partsJson: String): String?
 
-    /** File (canonical) di bawah root (canonical)? */
-    @JvmStatic
-    external fun nativeFsIsUnderRoot(root: String, file: String): Boolean
-
     // ---- Fase 2: ApiServer transport (profile-core api_http) ----
-
-    /** Rute yang cocok untuk (method, rawUrl) atau "" (404 "rute tidak dikenal"). */
-    @JvmStatic
-    external fun nativeApiRouteKind(method: String, rawUrl: String): String
 
     /** Batas body (byte): POST /upload 100 MB, POST lain 1 MB, selain itu 0. */
     @JvmStatic
@@ -250,14 +226,6 @@ object RustBridge {
     @JvmStatic
     external fun nativeApiParseQuery(query: String): String?
 
-    /** params[key]?.toIntOrNull() ?: default (dari JSON object parseQuery). */
-    @JvmStatic
-    external fun nativeApiQueryInt(queryJson: String, key: String, default: Int): Int
-
-    /** `{"error":"..."}`. */
-    @JvmStatic
-    external fun nativeApiErrJson(message: String): String
-
     /** Envelope sukses kontrak HTTP v1 (Fase A): `{"ok":true,"v":1,"data":<dataJson>}`. */
     @JvmStatic
     external fun nativeApiEnvelopeOk(dataJson: String): String
@@ -270,17 +238,9 @@ object RustBridge {
     @JvmStatic
     external fun nativeApiResponseHead(status: Int, contentType: String, bodyLen: Long): String
 
-    /** Nilai header Content-Disposition /download (filename ASCII + filename* RFC 5987). */
-    @JvmStatic
-    external fun nativeApiDownloadDisposition(fileName: String): String
-
     /** "METHOD\nTARGET" atau null bila request line < 2 bagian (400 "bad request"). */
     @JvmStatic
     external fun nativeApiParseRequestLine(line: String): String?
-
-    /** "key\nvalue" (kunci lowercase) atau null bila tidak ada ':' di posisi > 0. */
-    @JvmStatic
-    external fun nativeApiParseHeaderLine(line: String): String?
 
     /** Transfer-Encoding mengandung "chunked"? (nilai header boleh null). */
     @JvmStatic
@@ -439,10 +399,6 @@ object RustBridge {
     @JvmStatic
     external fun nativeApiThumbPath(root: String, suffix: String): String?
 
-    /** Sanitasi nama rekaman (.webm dipaksa; kosong -> "tts-record-<slot>-<epoch>.webm"). */
-    @JvmStatic
-    external fun nativeApiSanitizeRecordFileName(raw: String, slot: Int, nowMs: Long): String
-
     /** Nama file status watchPickup per jenis tugas. */
     @JvmStatic
     external fun nativeApiWatchPickupFile(kind: String, suffix: String): String
@@ -475,10 +431,6 @@ object RustBridge {
     @JvmStatic
     external fun nativeApiLogShouldRotate(fileLen: Long): Boolean
 
-    /** Schedule "now" atau cocok penuh ^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$? */
-    @JvmStatic
-    external fun nativeApiValidSchedule(schedule: String): Boolean
-
     // ---- Fase 3: guard anti-kill + watchdog (profile-core guard) ----
     // Format JSON di batas JNI (lihat rust/profile-core/src/guard.rs):
     // - proses: `[{"name":"<pkg>:<suffix>","importance":100}]`.
@@ -493,10 +445,6 @@ object RustBridge {
     /** Probe `ApiService.isAppVisible` (daftar proses null -> Kotlin kembalikan true tanpa memanggil ini). */
     @JvmStatic
     external fun nativeGuardIsAppVisible(procsJson: String, packageName: String): Boolean
-
-    /** JSON array suffix Space yang prosesnya hidup (terurut, tanpa duplikat). */
-    @JvmStatic
-    external fun nativeGuardLiveSpaceSuffixes(processNamesJson: String, packageName: String): String
 
     /**
      * Keputusan `GuardPromoter.promoteAll` sebagai JSON
@@ -611,113 +559,13 @@ object RustBridge {
     @JvmStatic
     external fun nativeExecutorPageSnapshotJs(): String
 
-    /** JS buka project (klik sidebar + nama project). */
-    @JvmStatic
-    external fun nativeExecutorPromptProject(project: String): String
-
-    /** JS klik nama project di sidebar. */
-    @JvmStatic
-    external fun nativeExecutorPromptPickProject(project: String): String
-
-    /** JS baca URL project saat ini. */
-    @JvmStatic
-    external fun nativeExecutorPromptProjectUrl(): String
-
-    /** JS diagnose composer (ProseMirror + tombol form). */
-    @JvmStatic
-    external fun nativeExecutorPromptDiagnose(): String
-
-    /** JS item menu attach ("Add files, connectors, and more"). */
-    @JvmStatic
-    external fun nativeExecutorPromptAttachMenuItem(): String
-
-    /** JS tombol attach (ikon klip). */
-    @JvmStatic
-    external fun nativeExecutorPromptAttachButton(): String
-
-    /** JS cek chip lampiran (namesJson = JSON array nama file). */
-    @JvmStatic
-    external fun nativeExecutorPromptCheckAttached(namesJson: String): String
-
-    /** JS isi kolom chat. */
-    @JvmStatic
-    external fun nativeExecutorPromptFill(text: String): String
-
-    /** JS verifikasi isi kolom chat (harus == teks + Send aktif). */
-    @JvmStatic
-    external fun nativeExecutorPromptFillVerify(text: String): String
-
-    /** JS klik Send + sidik jari OPT-2 (occ|turns baseline). */
-    @JvmStatic
-    external fun nativeExecutorPromptSend(text: String): String
-
-    /** JS verifikasi kirim (kolom kosong + sidik jari bertambah). */
-    @JvmStatic
-    external fun nativeExecutorPromptVerifySend(text: String, occBefore: Long, turnsBefore: Long): String
-
-    /** JS diagnose halaman TTS (10 field dipisah |). */
-    @JvmStatic
-    external fun nativeExecutorTtsDiagnose(): String
-
-    /** JS alur pilih model (Run settings -> Starred). */
-    @JvmStatic
-    external fun nativeExecutorTtsModelFlow(): String
-
-    /** JS klik kartu model. */
-    @JvmStatic
-    external fun nativeExecutorTtsPickModelCard(model: String): String
-
-    /** JS klik entri model di menu. */
-    @JvmStatic
-    external fun nativeExecutorTtsPickModelEntry(model: String): String
-
-    /** JS probe panel Run settings v0.1.87 (baca saja, tanpa klik). */
-    @JvmStatic
-    external fun nativeExecutorTtsAutoOpenPanel(): String
-
-    /** JS probe Model selection v0.1.87 (baca saja, tanpa klik). */
-    @JvmStatic
-    external fun nativeExecutorTtsAutoOpenPicker(): String
-
-    /** JS klik "Create new dialog". */
-    @JvmStatic
-    external fun nativeExecutorTtsCreateDialog(): String
-
     /** JS dump inventaris halaman TTS (detail gagal). */
     @JvmStatic
     external fun nativeExecutorTtsDumpInventory(): String
 
-    /** JS dump isi menu. */
-    @JvmStatic
-    external fun nativeExecutorTtsDumpMenu(): String
-
     /** JS klik tombol Style. */
     @JvmStatic
     external fun nativeExecutorTtsClickStyle(probe: String): String
-
-    /** JS baca label tombol Style (verifikasi #2). */
-    @JvmStatic
-    external fun nativeExecutorTtsStyleButtonLabel(probe: String): String
-
-    /** JS dump label tombol (maks 15). */
-    @JvmStatic
-    external fun nativeExecutorTtsDumpButtons(): String
-
-    /** JS baca nilai kolom Style. */
-    @JvmStatic
-    external fun nativeExecutorTtsStyleValue(): String
-
-    /** JS cari kolom Style. */
-    @JvmStatic
-    external fun nativeExecutorTtsStyleFieldFind(): String
-
-    /** JS isi kolom TTS (role "voice"/"script"). */
-    @JvmStatic
-    external fun nativeExecutorTtsFill(role: String, text: String): String
-
-    /** JS klik kotak Style (fokus). */
-    @JvmStatic
-    external fun nativeExecutorTtsClickStyleField(): String
 
     /** JS rect kotak Style (tap beneran). */
     @JvmStatic
@@ -727,141 +575,13 @@ object RustBridge {
     @JvmStatic
     external fun nativeExecutorTtsStyleFieldState(): String
 
-    /** JS dump anatomi kolom Style (probe). */
-    @JvmStatic
-    external fun nativeExecutorTtsDumpStyle(): String
-
     /** JS tutup sheet Speaker. */
     @JvmStatic
     external fun nativeExecutorTtsCloseSpeakerSheet(): String
 
-    /** JS rect tombol Download ('x|y|count|dump'). */
-    @JvmStatic
-    external fun nativeExecutorTtsDownloadButtonRect(): String
-
-    /** JS baca speaker aktif. */
-    @JvmStatic
-    external fun nativeExecutorTtsSpeaker(): String
-
-    /** JS pilih speaker. */
-    @JvmStatic
-    external fun nativeExecutorTtsPickSpeaker(name: String): String
-
-    /** JS klik Run. */
-    @JvmStatic
-    external fun nativeExecutorTtsRun(): String
-
-    /** JS cek VO selesai ('dl|ready'). */
-    @JvmStatic
-    external fun nativeExecutorTtsDone(): String
-
     /** JS rekam langsung /tts-record (gate durasi 0,5 dtk di dalam). */
     @JvmStatic
     external fun nativeExecutorDirectRecord(fileName: String): String
-
-    /** JS klik tombol Studio (mode "click"/"rect", labelsJson JSON array). */
-    @JvmStatic
-    external fun nativeExecutorStudioButton(mode: String, labelsJson: String, dialogScope: Boolean): String
-
-    /** JS klik radio Studio. */
-    @JvmStatic
-    external fun nativeExecutorStudioRadio(labelsJson: String, dialogScope: Boolean): String
-
-    /** JS isi kolom Studio (role title/description/date/time). */
-    @JvmStatic
-    external fun nativeExecutorStudioFill(role: String, text: String): String
-
-    /** JS dump kontrol Studio (detail gagal). */
-    @JvmStatic
-    external fun nativeExecutorStudioDump(): String
-
-    /** JS urai dasbor Studio (5 field dipisah §). */
-    @JvmStatic
-    external fun nativeExecutorStudioDashboard(): String
-
-    /** JS cek dasbor Studio siap. */
-    @JvmStatic
-    external fun nativeExecutorStudioDashboardReady(): String
-
-    /** JS probe interstitial Studio ("CONTINUE TO STUDIO"). */
-    @JvmStatic
-    external fun nativeExecutorStudioInterstitial(): String
-
-    /** JS cek dasbor muncul sesudah dismiss interstitial. */
-    @JvmStatic
-    external fun nativeExecutorStudioDashboardAppeared(): String
-
-    /** JS probe tombol Create (ditemukan/terlihat/rect/menu). */
-    @JvmStatic
-    external fun nativeExecutorStudioCreateProbe(labelsJson: String): String
-
-    /** JS daftar Content Studio (10 video pertama). */
-    @JvmStatic
-    external fun nativeExecutorStudioVideos(): String
-
-    /** JS diagnose upload Studio ('create|signedin|lang'). */
-    @JvmStatic
-    external fun nativeExecutorStudioUploadDiagnose(): String
-
-    /** JS cek menu Create kebuka ("Upload videos"). */
-    @JvmStatic
-    external fun nativeExecutorStudioCreateMenuOpen(): String
-
-    /** JS cek menu upload hilang. */
-    @JvmStatic
-    external fun nativeExecutorStudioUploadMenuGone(): String
-
-    /** JS href menu Content. */
-    @JvmStatic
-    external fun nativeExecutorStudioGoContentHref(): String
-
-    /** JS verifikasi halaman Content. */
-    @JvmStatic
-    external fun nativeExecutorStudioGoContentVerify(): String
-
-    /** JS rect tombol Select files (tap beneran). */
-    @JvmStatic
-    external fun nativeExecutorStudioSelectFiles(labelsJson: String): String
-
-    /** JS tunggu dialog upload ('dialogOpen|fileSeen|hasInput|hasDlg'). */
-    @JvmStatic
-    external fun nativeExecutorStudioWaitDialog(fileName: String): String
-
-    /** JS diag dialog upload (detail gagal). */
-    @JvmStatic
-    external fun nativeExecutorStudioWaitDialogDiag(): String
-
-    /** JS progres pemrosesan video ('done|pct'). */
-    @JvmStatic
-    external fun nativeExecutorStudioProcessing(): String
-
-    /** JS verifikasi langkah Next (elements/checks/visibility). */
-    @JvmStatic
-    external fun nativeExecutorStudioNextVerify(step: String): String
-
-    /** JS cek tombol Next aktif. */
-    @JvmStatic
-    external fun nativeExecutorStudioNextEnabled(): String
-
-    /** JS verifikasi klik Publish. */
-    @JvmStatic
-    external fun nativeExecutorStudioClickPublishVerify(): String
-
-    /** JS verifikasi upload di daftar Content. */
-    @JvmStatic
-    external fun nativeExecutorStudioVerifyUploadCheck(): String
-
-    /** JS diag bukti gagal Studio. */
-    @JvmStatic
-    external fun nativeExecutorStudioEvidenceDiag(): String
-
-    /** JS inti penangkap blob (cache + relay + fetch fallback). */
-    @JvmStatic
-    external fun nativeExecutorBlobCore(): String
-
-    /** JS perangkap iframe (CORE dikutip JSON di dalam). */
-    @JvmStatic
-    external fun nativeExecutorBlobTrap(core: String): String
 
     /** Core + trap (skrip injeksi blob). */
     @JvmStatic
@@ -875,21 +595,9 @@ object RustBridge {
     @JvmStatic
     external fun nativeExecutorDownloadHttp(): String
 
-    /** Kutip JSON ala org.json.JSONObject.quote. */
-    @JvmStatic
-    external fun nativeExecutorJsonQuote(s: String): String
-
-    /** JSON array string -> `["a","b"]`; null bila JSON tidak bisa di-parse. */
-    @JvmStatic
-    external fun nativeExecutorJsonStringArray(itemsJson: String): String?
-
     /** Lapis kedua gate rekam v0.1.86 §7 — "<verdict>|<detail>". */
     @JvmStatic
     external fun nativeExecutorRecordGate(capturedSec: Double, durationSec: Double, chunks: Long, bytes: Long, verdict: String): String
-
-    /** Gate `ok` onstop directRecordJs (durasi >= 0,5 dtk). */
-    @JvmStatic
-    external fun nativeExecutorRecordGateOk(capturedSec: Double, durationSec: Double, bytes: Long, ended: Boolean, wallSec: Double): Boolean
 
     /** Pesan gagal onBlobRecordFail dari kode alasan JS. */
     @JvmStatic
@@ -903,101 +611,13 @@ object RustBridge {
     @JvmStatic
     external fun nativeExecutorFallbackWaitMs(durationSec: Long): Long
 
-    /** Anggaran watchdog TTS: 10 mnt (editor ketemu) / 3 mnt. */
-    @JvmStatic
-    external fun nativeExecutorTtsWatchdogBudgetMs(editorFound: Boolean): Long
-
-    /** >= 95% byte pertama printable. */
-    @JvmStatic
-    external fun nativeExecutorLooksLikeText(bytes: ByteArray): Boolean
-
-    /** Ekstensi dari magic bytes; null bila tidak dikenal. */
-    @JvmStatic
-    external fun nativeExecutorSniffExtension(bytes: ByteArray): String?
-
     /** Perbaiki ekstensi file unduhan dari isi byte. */
     @JvmStatic
     external fun nativeExecutorFixExtension(name: String, bytes: ByteArray): String
 
-    /** Urai jadwal "YYYY-MM-DD HH:MM" — "ok|<date>|<time>" / "err|<pesan>". */
-    @JvmStatic
-    external fun nativeExecutorParseSchedule(schedule: String): String
-
-    /** Teks tanggal Studio (ID DD/MM/YYYY, selain itu MM/DD/YYYY). */
-    @JvmStatic
-    external fun nativeExecutorScheduleDateText(datePart: String, uiLang: String): String
-
-    /** Verifikasi baca-balik tanggal tayang. */
-    @JvmStatic
-    external fun nativeExecutorScheduleDateOk(dateVal: String, day: Long, month: Long, dateText: String): Boolean
-
-    /** Jam 24-jam -> 12-jam; null bila tidak bisa diurai. */
-    @JvmStatic
-    external fun nativeExecutorScheduleTime12h(timePart: String): String?
-
-    /** Channel id dari URL dasbor Studio; null bila tidak ada. */
-    @JvmStatic
-    external fun nativeExecutorExtractStudioChannelId(url: String): String?
-
     /** JSON api-page dari hasil snapshot; null bila field < 11. */
     @JvmStatic
     external fun nativeExecutorParsePageSnapshot(raw: String): String?
-
-    /** JSON data dasbor dari hasil JS; null bila field < 5. */
-    @JvmStatic
-    external fun nativeExecutorParseStudioDashboard(raw: String): String?
-
-    /** JSON {"videos":[...]} dari hasil JS daftar Content. */
-    @JvmStatic
-    external fun nativeExecutorParseStudioVideos(raw: String): String
-
-    /** Id video dari baris verifikasi (cocok judul persis); null bila tidak ada. */
-    @JvmStatic
-    external fun nativeExecutorFindVideoId(rowsText: String, title: String): String?
-
-    /** Klasifikasi hasil runPromptFill — "<code>\n<detail>". */
-    @JvmStatic
-    external fun nativeExecutorClassifyPromptFill(raw: String): String
-
-    /** Klasifikasi hasil runPromptFillVerify — "<code>\n<detail>". */
-    @JvmStatic
-    external fun nativeExecutorClassifyPromptFillVerify(raw: String): String
-
-    /** Klasifikasi hasil runPromptSend — "<code>|<occ>|<turns>". */
-    @JvmStatic
-    external fun nativeExecutorClassifyPromptSend(raw: String): String
-
-    /** Keputusan runPromptVerifySend — ok/retry/fail_incomposer/fail_unverified. */
-    @JvmStatic
-    external fun nativeExecutorPromptVerifySendDecision(raw: String, triesLeft: Long): String
-
-    /** Keputusan runPromptDiagnose — "<decision>\n<labels>". */
-    @JvmStatic
-    external fun nativeExecutorPromptDiagnoseDecision(raw: String, triesLeft: Long): String
-
-    /** Keputusan runTtsDiagnose — JSON {"decision","taCount","modelText","taLabels","urlPath"}. */
-    @JvmStatic
-    external fun nativeExecutorTtsDiagnoseDecision(raw: String, triesLeft: Long): String
-
-    /** Keputusan runStudioUploadDiagnose — "<decision>\n<lang>". */
-    @JvmStatic
-    external fun nativeExecutorStudioUploadDiagnoseDecision(raw: String, triesLeft: Long): String
-
-    /** Keputusan waitTtsDone — ready/retry/fail. */
-    @JvmStatic
-    external fun nativeExecutorWaitTtsDoneDecision(raw: String, triesLeft: Long): String
-
-    /** Keputusan waitStudioNextEnabled — click/retry/fail_disabled/fail_notfound. */
-    @JvmStatic
-    external fun nativeExecutorStudioNextEnabledDecision(raw: String, triesLeft: Long): String
-
-    /** Keputusan waitStudioProcessing — "<decision>\n<pct>". */
-    @JvmStatic
-    external fun nativeExecutorStudioProcessingDecision(raw: String, triesLeft: Long): String
-
-    /** Keputusan runStudioWaitDialog — tap_select/wait/fill_title/fail_no_chooser/fail_no_dialog. */
-    @JvmStatic
-    external fun nativeExecutorStudioWaitDialogDecision(raw: String, chooserServed: Boolean, selectClicked: Boolean, triesLeft: Long): String
 
     /** Perbarui keadaan diag blob — JSON in, JSON out. */
     @JvmStatic
@@ -1020,10 +640,6 @@ object RustBridge {
     @JvmStatic
     external fun nativeUiNavStatusText(limit: String?, frozen: Boolean, loggedIn: Boolean): String
 
-    /** Teks umur thumbnail — "baru saja" / "N dtk lalu" / "N mnt lalu". */
-    @JvmStatic
-    external fun nativeUiNavAgeText(ageSec: Long): String
-
     /** Keputusan satu tile live — "fresh|process_alive|pixel_stale|status\nsub". */
     @JvmStatic
     external fun nativeUiNavTileDecision(limit: String?, frozen: Boolean, loggedIn: Boolean, hasLive: Boolean, liveAliveMs: Long, liveDomMs: Long, livePixelsMs: Long, nowMs: Long, thumbModMs: Long, site: String, fileCount: Long): String
@@ -1031,10 +647,6 @@ object RustBridge {
     /** Subtitle Beranda — "N Space • M live • K login". */
     @JvmStatic
     external fun nativeUiNavDashboardSubtitle(total: Long, live: Long, loggedIn: Long): String
-
-    /** Escape JSON minimal ala MainActivity (hanya \, ", \n, \r). */
-    @JvmStatic
-    external fun nativeUiNavJsonEscape(s: String): String
 
     /** Interval live dijepit ke 1000..10000 ms (default 2000). */
     @JvmStatic
@@ -1218,10 +830,6 @@ object RustBridge {
     @JvmStatic
     external fun nativeUiSettingsIntervalChecked(currentMs: Long): Int
 
-    /** Teks baterai — "teks|warna". */
-    @JvmStatic
-    external fun nativeUiSettingsBatteryText(ignored: Boolean): String
-
     /** Toast saklar guard. */
     @JvmStatic
     external fun nativeUiSettingsGuardToast(checked: Boolean): String
@@ -1252,21 +860,7 @@ object RustBridge {
     @JvmStatic
     external fun nativeUiLauncherDisplayUrl(url: String): String
 
-    // ---- Fase 7: orchestrator ----
-    @JvmStatic
-    external fun nativeOrchPromptDiagnose(decision: String, labels: String, has_files: Boolean, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchPromptFill(code: String, detail: String): String
-
-    @JvmStatic
-    external fun nativeOrchPromptFillVerify(code: String, detail: String): String
-
-    @JvmStatic
-    external fun nativeOrchPromptSend(code: String): String
-
-    @JvmStatic
-    external fun nativeOrchPromptVerifySend(decision: String, tries_left: Long): String
+    // ---- Fase 9: program eksekutor (profile-core effects) ----
 
     // Fase 9: satu langkah program prompt (effects::prompt_next).
     @JvmStatic
@@ -1279,155 +873,6 @@ object RustBridge {
     // Fase 9: satu langkah program Studio (effects::studio_next).
     @JvmStatic
     external fun nativeProgramStudioNext(state: String, event: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsDiagnose(decision: String, ta_labels: String, model_text: String, url_path: String, tries_left: Long, cycles: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsModelFlow(clean: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsPickModelCard(picked: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsPickModelEntry(picked: String, want: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsAutoOpenPanel(probe: String, attempts: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsAutoOpenPicker(probe: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsAutoOpenPick(probe: String): String
-
-    /** Definisi langkah adapter packed (Fase B) atau null bila tidak dikenal. */
-    @JvmStatic
-    external fun nativeAdapterStep(adapterId: String, command: String, step: String): String?
-
-    /** Teruskan hasil probe ke fungsi keputusan adapter (Fase B); balasan transisi packed. */
-    @JvmStatic
-    external fun nativeAdapterDecide(adapterId: String, command: String, step: String, probe: String, attempts: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsCreateDialog(valid: Boolean, label: String, cx: Long, cy: Long, attempts: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleLabel(label: String, probe: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleButton(clean: String, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleFieldFound(clean: String, tries_left: Long, attempt: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleFillLen(len: Long, attempt: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleVerify1(v1: String, probe: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleVerify2(label: String, probe: String, attempt: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleRetry(attempt: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleMenuOpen(state: String, attempt: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsStyleMenuRecheck(state: String, attempt: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsSpeaker(clean: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsPickSpeaker(picked: String, want: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsScript(len: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsRun(clean: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsWaitDone(decision: String, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsDownload(valid: Boolean, count: Long, cx: Long, cy: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsFreshFile(before_json: String, now_json: String): String
-
-    @JvmStatic
-    external fun nativeOrchTtsWaitFileGate(name: String, len: Long, from_recorder: Boolean, verdict: String, verdict_detail: String, style_attempt: Long): String
-
-    @JvmStatic
-    external fun nativeOrchTtsWaitFileNofresh(tries_left: Long, fallback_active: Boolean, direct_started: Boolean, download_retried: Boolean, download_info: String, candidates: String, blob_error: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioDashboardReady(ready: Boolean, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioDashboardParsed(all_empty: Boolean, empty_retried: Boolean, channel: String, subs: String, top_n: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioVideosBlank(tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioVideosDone(n: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioUploadDiagnose(decision: String, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioWaitDialog(decision: String, file_seen: Boolean, chooser_served: Boolean, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioFillTitle(head_ok: Boolean, has_desc: Boolean, head60: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioFillDescription(head_ok: Boolean, head60: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioPickAudience(part0: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioProcessing(decision: String, pct: String, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioNextEnabled(decision: String, step: String, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioNextAfterClick(step: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioVisibility(part0: String, scheduled: Boolean): String
-
-    @JvmStatic
-    external fun nativeOrchStudioScheduleDate(head_ok: Boolean, date_val: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioScheduleTime(time_val: String, time_part: String, lang: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioScheduleTime12(time_val3: String, time12: String, hm: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioVerifyCheckPage(has_videos: Boolean, tries_left: Long): String
-
-    @JvmStatic
-    external fun nativeOrchStudioVerifyUploadCheck(found: Boolean, tries_left: Long, scheduled: Boolean, title: String): String
-
-    @JvmStatic
-    external fun nativeOrchStudioVerifyUploadRoute(has_channel: Boolean, current_is_url: Boolean, current_has_videos: Boolean): String
-
-    @JvmStatic
-    external fun nativeOrchStudioGoContentHref(ok: Boolean): String
-
-    @JvmStatic
-    external fun nativeOrchStudioSelectFiles(valid: Boolean, tx: Long, ty: Long): String
 
     // ---- Fase 7: api_dispatch ----
     @JvmStatic
@@ -1448,9 +893,6 @@ object RustBridge {
     // ---- Fase 7: bridge ----
     @JvmStatic
     external fun nativeBridgeIsTrapHost(host: String): Boolean
-
-    @JvmStatic
-    external fun nativeBridgeUrlHost(url: String): String?
 
     @JvmStatic
     external fun nativeBridgeOriginAllowed(current_url: String, home_url: String): Boolean
@@ -1477,13 +919,7 @@ object RustBridge {
     external fun nativeBridgeStudioConsumeValidate(action: String, file_name: String?, file_exists: Boolean, title: String?): String
 
     @JvmStatic
-    external fun nativeBridgeStudioMaybeRun(host: String?, action: String?, running: Boolean): String
-
-    @JvmStatic
     external fun nativeBridgeParseLiveStatus(text: String): String
-
-    @JvmStatic
-    external fun nativeBridgeLiveSpaceSuffixes(package_name: String, names_json: String): String
 
     @JvmStatic
     external fun nativeBridgeGuardRevivePlan(decision_json: String): String
@@ -1498,9 +934,6 @@ object RustBridge {
     external fun nativeBridgeGuardRestoreResult(packed: String): String
 
     @JvmStatic
-    external fun nativeBridgeGuardLastActivity(status_text: String?, thumb_ms: Long): Long
-
-    @JvmStatic
     external fun nativeBridgeSnapshotPageJson(snap_json: String, space_name: String, now_ms: Long): String
 
     // ---- Fase 8: logika murni BrowserActivity / ApiServer /
@@ -1512,22 +945,7 @@ object RustBridge {
     external fun nativeBrowserSnapshotGenerating(text: String): Boolean
 
     @JvmStatic
-    external fun nativeBrowserApplyOrchFlags(flags: String): String?
-
-    @JvmStatic
     external fun nativeBrowserTtsRecordStatusJson(status: String, detail: String, updatedMs: Long, file: String, bytes: Long): String?
-
-    @JvmStatic
-    external fun nativeBrowserStudioDashboardEmptyDataJson(): String?
-
-    @JvmStatic
-    external fun nativeBrowserStudioDashboardEmptyDetail(reason: String): String?
-
-    @JvmStatic
-    external fun nativeBrowserStudioPublishLabels(scheduled: Boolean): String?
-
-    @JvmStatic
-    external fun nativeBrowserStudioPublishRunningText(scheduled: Boolean): String?
 
     @JvmStatic
     external fun nativeBrowserParseSwitchPool(plan: String, slotsCsv: String): String?

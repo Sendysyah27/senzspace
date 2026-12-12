@@ -47,6 +47,13 @@ class FileManagerActivity : AppCompatActivity() {
         // staging hilang, lampiran Space A bisa ke Space B tanpa jejak).
         const val EXTRA_PICK_MODE = "extra_pick_mode"
         const val EXTRA_PICK_RESULT = "extra_pick_result"
+        // v0.1.91 (Batch 3): situs meminta banyak file sekaligus
+        // (FileChooserParams.MODE_OPEN_MULTIPLE) — ketuk = toggle
+        // terpilih, tombol Lampirkan mengembalikan SEMUA path hasil
+        // staging lewat EXTRA_PICK_RESULTS. Situs satu-file tetap
+        // satu (ketuk langsung lampir seperti dulu).
+        const val EXTRA_PICK_MULTIPLE = "extra_pick_multiple"
+        const val EXTRA_PICK_RESULTS = "extra_pick_results"
         // Batas ukuran pick sama seperti /upload (100 MB).
         const val PICK_MAX_BYTES = 100L * 1024 * 1024
         private const val PREFS_UI = "senzspace_ui"
@@ -72,12 +79,22 @@ class FileManagerActivity : AppCompatActivity() {
     // v0.1.56: mode pilih (lihat EXTRA_PICK_MODE) + launcher system
     // picker ("Pilih dari HP") — jalan kedua bila file di luar SenzSpace.
     private var pickMode = false
+    private var pickMultiple = false
     private val pickFromPhoneLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == RESULT_OK && result.data?.data != null) {
-            pickFromPhoneUri(result.data!!.data!!)
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        // v0.1.91: banyak Uri datang lewat ClipData; Uri tunggal
+        // lama tetap lewat data. Kumpulkan dua-duanya tanpa duplikat.
+        val uris = mutableListOf<android.net.Uri>()
+        val clip = result.data?.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { if (it !in uris) uris.add(it) }
+            }
         }
+        result.data?.data?.let { if (it !in uris) uris.add(it) }
+        if (uris.isNotEmpty()) handlePhoneUris(uris)
     }
 
     private lateinit var content: LinearLayout
@@ -90,6 +107,9 @@ class FileManagerActivity : AppCompatActivity() {
     private lateinit var pasteBtn: TextView
     private lateinit var actionBar: LinearLayout
     private lateinit var actionCount: TextView
+    private lateinit var pickBar: LinearLayout
+    private lateinit var pickCount: TextView
+    private lateinit var pickDoneBtn: TextView
 
     private fun currentDir(): File? = pathStack.lastOrNull()
 
@@ -124,6 +144,8 @@ class FileManagerActivity : AppCompatActivity() {
         }
         // v0.1.56: mode pilih (Opsi A) — FM dibuka dari chooser WebView.
         pickMode = intent.getBooleanExtra(EXTRA_PICK_MODE, false)
+        pickMultiple = pickMode &&
+            intent.getBooleanExtra(EXTRA_PICK_MULTIPLE, false)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -151,8 +173,12 @@ class FileManagerActivity : AppCompatActivity() {
         })
         appBar.addView(TextView(this).apply {
             // v0.1.56: mode pilih — judul menjelaskan tugasnya.
-            text = if (pickMode) "Ketuk file untuk dilampirkan • salinan masuk _Inbox"
-            else "Folder per Space • pindah antar-Space"
+            text = when {
+                pickMultiple ->
+                    "Ketuk file untuk memilih banyak • salinan masuk _Inbox"
+                pickMode -> "Ketuk file untuk dilampirkan • salinan masuk _Inbox"
+                else -> "Folder per Space • pindah antar-Space"
+            }
             textSize = 11.5f
             setTextColor(Color.parseColor(UiKit.MUTED))
             gravity = Gravity.CENTER
@@ -277,6 +303,11 @@ class FileManagerActivity : AppCompatActivity() {
             ).apply {
                 addCategory(android.content.Intent.CATEGORY_OPENABLE)
                 type = "*/*"
+                // v0.1.91: impor normal + lampiran multi boleh banyak
+                // sekaligus; lampiran satu-file tetap satu.
+                if (!pickMode || pickMultiple) {
+                    putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             try {
@@ -314,8 +345,9 @@ class FileManagerActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dp(8) }
         })
-        // v0.1.56: tombol "Pilih dari HP" hanya tampil di mode pilih.
-        if (pickMode) {
+        // v0.1.91: "Pilih dari HP" juga untuk impor ke folder yang
+        // sedang dibuka (toolbar hanya tampil di dalam folder).
+        run {
             toolbarRow.addView(phoneBtn.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -392,6 +424,66 @@ class FileManagerActivity : AppCompatActivity() {
         }
         actionScroll.addView(actionBar)
         root.addView(actionScroll)
+
+        // v0.1.91: bar bawah mode pilih-banyak — hitungan terpilih,
+        // Pilih semua (file saja), Lampirkan. Kaca terang, aksen biru.
+        pickBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.glassBarBg(this@FileManagerActivity, 0)
+            elevation = dp(4).toFloat()
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            visibility = View.GONE
+        }
+        pickCount = TextView(this).apply {
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        pickBar.addView(pickCount)
+        pickBar.addView(TextView(this).apply {
+            text = "Pilih semua"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            background = UiKit.roundedBg("#EDEDF2", 14, this@FileManagerActivity)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                val dir = currentDir() ?: return@setOnClickListener
+                selected.clear()
+                selected.addAll(visibleEntries(dir).filter { it.isFile })
+                render()
+            }
+        })
+        pickDoneBtn = TextView(this).apply {
+            text = "Lampirkan"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = UiKit.roundedBg(UiKit.ACCENT, 14, this@FileManagerActivity)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) }
+            setOnClickListener {
+                val files = selected.filter { it.isFile }
+                if (files.isEmpty()) {
+                    Toast.makeText(
+                        this@FileManagerActivity,
+                        "Pilih minimal satu file dulu",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    stageAndFinish(files)
+                }
+            }
+        }
+        pickBar.addView(pickDoneBtn)
+        root.addView(pickBar)
         // Simpan referensi scroll untuk show/hide
         actionScroll.tag = "actionScroll"
         this.actionScroll = actionScroll
@@ -482,6 +574,21 @@ class FileManagerActivity : AppCompatActivity() {
     // Fase 6: baris aksi seleksi diputuskan Rust (ui_files::action_bar)
     // — "tampil(0|1)|teks".
     private fun updateActionBar() {
+        if (pickMode) {
+            // Mode pilih: chip aksi FM (Potong/Hapus/…) tidak tampil.
+            actionScroll.visibility = View.GONE
+            if (::pickBar.isInitialized) {
+                val n = selected.count { it.isFile }
+                pickBar.visibility =
+                    if (pickMultiple) View.VISIBLE else View.GONE
+                pickCount.text = "$n file dipilih"
+                pickDoneBtn.text =
+                    if (n > 0) "Lampirkan ($n)" else "Lampirkan"
+                pickDoneBtn.alpha = if (n > 0) 1f else 0.45f
+            }
+            return
+        }
+        if (::pickBar.isInitialized) pickBar.visibility = View.GONE
         try {
             val packed = RustBridge.nativeUiFilesActionBar(selected.size.toLong())
             val parts = packed.split("|", limit = 2)
@@ -538,8 +645,11 @@ class FileManagerActivity : AppCompatActivity() {
     /** Avatar folder: Space terdaftar memakai ikon Space-nya
      *  (clay terpilih / lingkaran warna + inisial); folder bersama
      *  memakai ikon folder vektor tint warna folder di chip terang. */
-    private fun folderAvatar(folder: FileStore.Folder, sizeDp: Int = 40): View {
-        val entry = SpaceRegistry.findBySuffix(this, folder.key)
+    private fun folderAvatar(
+        folder: FileStore.Folder,
+        entry: SpaceRegistry.SpaceEntry?,
+        sizeDp: Int = 40
+    ): View {
         if (entry != null) return SpaceIcon.avatar(this, entry, sizeDp)
         val box = LinearLayout(this).apply {
             gravity = Gravity.CENTER
@@ -566,10 +676,15 @@ class FileManagerActivity : AppCompatActivity() {
             elevation = dp(1).toFloat()
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        val folders = FileStore.visibleFolders(this)
+        // Registry dibaca SEKALI untuk seluruh daftar (dulu
+        // findBySuffix memuat ulang registry per baris folder).
+        val entries = SpaceRegistry.load(this)
+        val entryBySuffix = entries.associateBy {
+            SpaceRegistry.suffixForSlot(it.slot)
+        }
+        val folders = FileStore.visibleFolders(this, entries)
         for ((index, folder) in folders.withIndex()) {
-            val displayName = SpaceRegistry.findBySuffix(this, folder.key)?.name
-                ?: folder.name
+            val displayName = entryBySuffix[folder.key]?.name ?: folder.name
             val count = FileStore.count(this, folder.key)
             val bytes = FileStore.totalBytes(this, folder.key)
             val row = LinearLayout(this).apply {
@@ -578,7 +693,7 @@ class FileManagerActivity : AppCompatActivity() {
                 minimumHeight = dp(56)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
             }
-            row.addView(folderAvatar(folder))
+            row.addView(folderAvatar(folder, entryBySuffix[folder.key]))
             row.addView(TextView(this).apply {
                 text = displayName
                 textSize = 15f
@@ -727,6 +842,20 @@ class FileManagerActivity : AppCompatActivity() {
             }
             elevation = dp(1).toFloat()
         }
+        if (pickMode && pickMultiple && !isFolder) {
+            cell.addView(android.widget.ImageView(this).apply {
+                setImageResource(
+                    if (isSelected) R.drawable.ic_check_circle
+                    else R.drawable.ic_circle
+                )
+                imageTintList = android.content.res.ColorStateList.valueOf(
+                    Color.parseColor(
+                        if (isSelected) UiKit.ACCENT else UiKit.MUTED
+                    )
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            })
+        }
         cell.addView(android.widget.ImageView(this).apply {
             if (isFolder) {
                 setImageResource(R.drawable.ic_nav_folder)
@@ -751,9 +880,11 @@ class FileManagerActivity : AppCompatActivity() {
             setPadding(0, dp(6), 0, 0)
         })
         cell.setOnClickListener {
-            // v0.1.56: mode pilih — ketuk file = pilih (salin ke
-            // _inbox); ketuk folder tetap drill-down.
-            if (pickMode && !isFolder && selected.isEmpty()) {
+            // Mode pilih: satu-file ketuk langsung lampir; multi
+            // ketuk = toggle terpilih. Folder tetap drill-down.
+            if (pickMode && !isFolder && pickMultiple) {
+                toggleSelect(entry)
+            } else if (pickMode && !isFolder && selected.isEmpty()) {
                 pickFile(entry)
             } else if (selected.isNotEmpty()) {
                 toggleSelect(entry)
@@ -767,8 +898,11 @@ class FileManagerActivity : AppCompatActivity() {
             }
         }
         cell.setOnLongClickListener {
-            // v0.1.56: mode pilih — tahan tidak memilih banyak.
-            if (pickMode) true else { toggleSelect(entry); true }
+            // Mode pilih multi: tahan file = toggle juga; satu-file
+            // tahan tidak memilih banyak.
+            if (pickMode && pickMultiple && !isFolder) {
+                toggleSelect(entry); true
+            } else if (pickMode) true else { toggleSelect(entry); true }
         }
         return cell
     }
@@ -833,7 +967,7 @@ class FileManagerActivity : AppCompatActivity() {
         row.addView(texts)
         // Kanan: ceklis (mode pilih) atau tombol menu
         // v0.1.32: radio pilih dan tombol menu diganti ikon SVG (tanpa simbol teks).
-        if (selected.isNotEmpty()) {
+        if (selected.isNotEmpty() || (pickMode && pickMultiple && !isFolder)) {
             row.addView(android.widget.ImageView(this).apply {
                 setImageResource(
                     if (isSelected) R.drawable.ic_check_circle else R.drawable.ic_circle
@@ -860,9 +994,11 @@ class FileManagerActivity : AppCompatActivity() {
             row.addView(more)
         }
         row.setOnClickListener {
-            // v0.1.56: mode pilih — ketuk file = pilih (salin ke
-            // _inbox); ketuk folder tetap drill-down.
-            if (pickMode && !isFolder && selected.isEmpty()) {
+            // Mode pilih: satu-file ketuk langsung lampir; multi
+            // ketuk = toggle terpilih. Folder tetap drill-down.
+            if (pickMode && !isFolder && pickMultiple) {
+                toggleSelect(entry)
+            } else if (pickMode && !isFolder && selected.isEmpty()) {
                 pickFile(entry)
             } else if (selected.isNotEmpty()) {
                 toggleSelect(entry)
@@ -876,8 +1012,11 @@ class FileManagerActivity : AppCompatActivity() {
             }
         }
         row.setOnLongClickListener {
-            // v0.1.56: mode pilih — tahan tidak memilih banyak.
-            if (pickMode) true else { toggleSelect(entry); true }
+            // Mode pilih multi: tahan file = toggle juga; satu-file
+            // tahan tidak memilih banyak.
+            if (pickMode && pickMultiple && !isFolder) {
+                toggleSelect(entry); true
+            } else if (pickMode) true else { toggleSelect(entry); true }
         }
         return row
     }
@@ -985,63 +1124,149 @@ class FileManagerActivity : AppCompatActivity() {
 
     // ---------- Mode pilih v0.1.56 (Opsi A) ----------
 
-    /** Ketuk file dalam mode pilih — salin ke _inbox dulu (jejak
-     *  staging), lalu kembalikan path HASIL. JANGAN PERNAH kembalikan
-     *  path asli folder Space. */
-    private fun pickFile(file: File) {
-        // Fase 6: gerbang ukuran diputuskan Rust (ui_files::pick_size_ok).
-        val sizeOk = try {
-            RustBridge.nativeUiFilesPickSizeOk(file.length())
-        } catch (t: Throwable) {
-            file.length() <= PICK_MAX_BYTES
-        }
-        if (!sizeOk) {
-            Toast.makeText(
-                this, "File lebih dari 100 MB — tidak bisa dilampirkan",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        val staged = FileStore.copy(this, file, "_inbox")
-        if (staged == null) {
-            Toast.makeText(
-                this, "Gagal menyalin file ke _Inbox", Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        finishWithPick(staged)
+    /** Ketuk file mode pilih satu-file — staging ke _inbox lalu
+     *  kembalikan path HASIL. JANGAN PERNAH kembalikan path asli
+     *  folder Space. */
+    private fun pickFile(file: File) = stageAndFinish(listOf(file))
+
+    /** v0.1.91: staging BANYAK file ke _inbox di background thread
+     *  (file besar tidak memacetkan UI), gerbang ukuran per file
+     *  diputuskan Rust (ui_files::pick_size_ok). Berhasil sebagian
+     *  tetap dilampirkan + dilaporkan jujur; nol berhasil = tetap
+     *  di pemilih. */
+    private fun stageAndFinish(files: List<File>) {
+        Thread {
+            val staged = mutableListOf<File>()
+            var failed = 0
+            for (file in files) {
+                val sizeOk = try {
+                    RustBridge.nativeUiFilesPickSizeOk(file.length())
+                } catch (t: Throwable) {
+                    file.length() <= PICK_MAX_BYTES
+                }
+                if (!sizeOk) {
+                    failed++
+                    continue
+                }
+                val copy = FileStore.copy(this, file, "_inbox")
+                if (copy == null) failed++ else staged.add(copy)
+            }
+            runOnUiThread {
+                if (staged.isEmpty()) {
+                    Toast.makeText(
+                        this,
+                        if (files.size == 1 && failed == 1)
+                            "File lebih dari 100 MB atau gagal disalin — " +
+                                "tidak bisa dilampirkan"
+                        else "Semua file gagal dilampirkan",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    if (failed > 0) {
+                        Toast.makeText(
+                            this,
+                            "$failed file gagal dilampirkan " +
+                                "(lebih dari 100 MB / gagal salin)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    finishWithPicks(staged)
+                }
+            }
+        }.start()
     }
 
-    /** File dari system picker ("Pilih dari HP") — salin isinya ke
-     *  _inbox (nama unik bila bentrok), lalu kembalikan path hasil
-     *  seperti pick file SenzSpace. Tolak > 100 MB. */
-    private fun pickFromPhoneUri(uri: android.net.Uri) {
+    /** v0.1.91: file dari system picker ("Pilih dari HP"), bisa
+     *  banyak sekaligus. Mode pilih: salin ke _inbox lalu kembalikan
+     *  semua path hasil. Mode normal: impor ke folder yang sedang
+     *  dibuka. Nama bentrok = nama unik (pola lama, tidak pernah
+     *  menimpa diam-diam), salin di background, laporan jujur
+     *  berhasil/gagal. Batas 100 MB per file seperti /upload. */
+    private fun handlePhoneUris(uris: List<android.net.Uri>) {
+        val destDir = if (pickMode) {
+            FileStore.folderDir(this, "_inbox")
+        } else {
+            currentDir() ?: run {
+                Toast.makeText(
+                    this, "Buka folder tujuan dulu", Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+        }
+        Thread {
+            destDir.mkdirs()
+            val staged = mutableListOf<File>()
+            var failed = 0
+            for (uri in uris) {
+                val copy = copyPhoneUri(uri, destDir)
+                if (copy == null) failed++ else staged.add(copy)
+            }
+            runOnUiThread {
+                if (pickMode) {
+                    if (staged.isEmpty()) {
+                        Toast.makeText(
+                            this,
+                            "Tidak ada file yang bisa dilampirkan " +
+                                "(lebih dari 100 MB / gagal salin)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        if (failed > 0) {
+                            Toast.makeText(
+                                this,
+                                "$failed file gagal dilampirkan",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        finishWithPicks(staged)
+                    }
+                } else {
+                    Toast.makeText(
+                        this,
+                        when {
+                            failed == 0 -> "${staged.size} file diimpor ke ${destDir.name}"
+                            staged.isEmpty() ->
+                                "Impor gagal semua ($failed file)"
+                            else ->
+                                "${staged.size} file diimpor, $failed gagal"
+                        },
+                        Toast.LENGTH_LONG
+                    ).show()
+                    render()
+                }
+            }
+        }.start()
+    }
+
+    /** Salin satu Uri HP ke destDir; null bila nama tak bisa dipakai,
+     *  tidak terbaca, atau melewati 100 MB (dihitung SELAMA menyalin,
+     *  audit CODE-10). Jalan di background thread pemanggil. */
+    private fun copyPhoneUri(uri: android.net.Uri, destDir: File): File? {
         val rawName = contentResolver.query(
             uri,
             arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
             null, null, null
         )?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
         val clean = rawName.trim().replace("/", "_").replace("\\", "_")
-        if (clean.isEmpty() || clean == "." || clean == ".." || clean.contains("..")) {
-            Toast.makeText(this, "Nama file tidak bisa dipakai", Toast.LENGTH_LONG).show()
-            return
+        if (clean.isEmpty() || clean == "." || clean == ".." ||
+            clean.contains("..")
+        ) {
+            return null
         }
-        val inboxDir = FileStore.folderDir(this, "_inbox")
-        inboxDir.mkdirs()
-        val dest = FileStore.uniqueFile(inboxDir, clean)
-        // v0.1.85 (audit CODE-10): hitung byte SELAMA menyalin —
-        // batal begitu melewati 100 MB, jangan salin penuh dulu baru
-        // cek (dulu: file multi-GB sempat memenuhi storage sebelum
-        // akhirnya dihapus). Cek panjang sesudah salin di bawah
-        // tetap dipertahankan sebagai lapis kedua.
+        val dest = try {
+            FileStore.uniqueFile(destDir, clean)
+        } catch (e: Exception) {
+            return null
+        }
         var oversize = false
         try {
-            contentResolver.openInputStream(uri)?.use { input ->
+            val input = contentResolver.openInputStream(uri) ?: return null
+            input.use { stream ->
                 dest.outputStream().use { out ->
                     val buf = ByteArray(8192)
                     var copied = 0L
                     while (true) {
-                        val n = input.read(buf)
+                        val n = stream.read(buf)
                         if (n <= 0) break
                         copied += n
                         if (copied > PICK_MAX_BYTES) {
@@ -1051,36 +1276,25 @@ class FileManagerActivity : AppCompatActivity() {
                         out.write(buf, 0, n)
                     }
                 }
-            } ?: run {
-                Toast.makeText(this, "Tidak bisa membaca file itu", Toast.LENGTH_LONG).show()
-                return
             }
         } catch (e: Exception) {
             dest.delete()
-            Toast.makeText(this, "Gagal menyalin file: ${e.message}", Toast.LENGTH_LONG).show()
-            return
+            return null
         }
-        if (oversize) {
+        if (oversize || dest.length() > PICK_MAX_BYTES) {
             dest.delete()
-            Toast.makeText(
-                this, "File lebih dari 100 MB — tidak bisa dilampirkan",
-                Toast.LENGTH_LONG
-            ).show()
-            return
+            return null
         }
-        if (dest.length() > PICK_MAX_BYTES) {
-            dest.delete()
-            Toast.makeText(
-                this, "File lebih dari 100 MB — tidak bisa dilampirkan",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        finishWithPick(dest)
+        return dest
     }
 
-    private fun finishWithPick(staged: File) {
-        val result = Intent().putExtra(EXTRA_PICK_RESULT, staged.absolutePath)
+    private fun finishWithPicks(staged: List<File>) {
+        val result = Intent()
+            .putExtra(EXTRA_PICK_RESULT, staged.first().absolutePath)
+            .putStringArrayListExtra(
+                EXTRA_PICK_RESULTS,
+                ArrayList(staged.map { it.absolutePath })
+            )
         setResult(RESULT_OK, result)
         finish()
     }

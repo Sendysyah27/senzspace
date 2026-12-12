@@ -447,21 +447,31 @@ abstract class BrowserActivity : AppCompatActivity() {
             cb.onReceiveValue(null)
             return@registerForActivityResult
         }
-        val stagedPath = result.data!!.getStringExtra(FileManagerActivity.EXTRA_PICK_RESULT)
-        val staged = stagedPath?.let { java.io.File(it) }
-        if (staged == null || !staged.isFile) {
+        // v0.1.91: hasil bisa banyak (EXTRA_PICK_RESULTS); hasil
+        // tunggal lama tetap dibaca sebagai cadangan.
+        val paths = result.data!!
+            .getStringArrayListExtra(FileManagerActivity.EXTRA_PICK_RESULTS)
+            ?: result.data!!
+                .getStringExtra(FileManagerActivity.EXTRA_PICK_RESULT)
+                ?.let { arrayListOf(it) }
+            ?: arrayListOf()
+        val stagedFiles = paths.map { java.io.File(it) }.filter { it.isFile }
+        if (stagedFiles.isEmpty()) {
             cb.onReceiveValue(null)
             return@registerForActivityResult
         }
         try {
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                this, "${packageName}.fileprovider", staged
-            )
-            grantUriPermission(
-                packageName, uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-            cb.onReceiveValue(arrayOf(uri))
+            val uris = stagedFiles.map { staged ->
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    this, "${packageName}.fileprovider", staged
+                )
+                grantUriPermission(
+                    packageName, uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                uri
+            }.toTypedArray()
+            cb.onReceiveValue(uris)
         } catch (e: Exception) {
             cb.onReceiveValue(null)
         }
@@ -469,10 +479,14 @@ abstract class BrowserActivity : AppCompatActivity() {
 
     /** v0.1.56: buka FM mode pilih untuk chooser WebView. Folder awal
      *  = folder Space ini (dataDirectorySuffix = "spaceN"/"aistudio"). */
-    private fun launchFmPicker() {
+    private fun launchFmPicker(multi: Boolean) {
         val intent = android.content.Intent(this, FileManagerActivity::class.java).apply {
             putExtra(FileManagerActivity.EXTRA_FOLDER, dataDirectorySuffix)
             putExtra(FileManagerActivity.EXTRA_PICK_MODE, true)
+            // v0.1.91: hanya situs yang meminta banyak file
+            // (MODE_OPEN_MULTIPLE) yang dapat pemilih banyak;
+            // situs satu-file tetap satu.
+            putExtra(FileManagerActivity.EXTRA_PICK_MULTIPLE, multi)
         }
         fmPickLauncher.launch(intent)
     }
@@ -1034,7 +1048,10 @@ abstract class BrowserActivity : AppCompatActivity() {
                         // — bukan lagi system picker langsung. File di
                         // luar SenzSpace tetap bisa dipilih lewat tombol
                         // "Pilih dari HP" di dalam FM.
-                        launchFmPicker()
+                        launchFmPicker(
+                            fileChooserParams.mode ==
+                                WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                        )
                     } catch (e: Exception) {
                         fileChooserCallback = null
                         filePathCallback.onReceiveValue(null)
@@ -1593,7 +1610,10 @@ abstract class BrowserActivity : AppCompatActivity() {
                         // — bukan lagi system picker langsung. File di
                         // luar SenzSpace tetap bisa dipilih lewat tombol
                         // "Pilih dari HP" di dalam FM.
-                        launchFmPicker()
+                        launchFmPicker(
+                            fileChooserParams.mode ==
+                                WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                        )
                     } catch (e: Exception) {
                         fileChooserCallback = null
                         filePathCallback.onReceiveValue(null)

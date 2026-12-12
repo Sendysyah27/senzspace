@@ -872,13 +872,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun roundedBg(color: String, radiusDp: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(Color.parseColor(color))
-            cornerRadius = dp(radiusDp).toFloat()
-        }
-    }
-
     private fun liveTile(entry: SpaceRegistry.SpaceEntry): MaterialCardView {
         val card = MaterialCardView(this).apply {
             layoutParams = tileLayoutParams()
@@ -904,7 +897,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(212)
             ).apply { setMargins(dp(5), dp(5), dp(5), 0) }
-            background = roundedBg("#EEF2F7", 14)
+            background = UiKit.roundedBg("#EEF2F7", 14, this)
         }
         val placeholder = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -934,7 +927,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(58), dp(9)).apply {
                 leftMargin = dp(4)
             }
-            background = roundedBg("#E5E5EA", 4)
+            background = UiKit.roundedBg("#E5E5EA", 4, this)
         })
         placeholder.addView(chrome)
         for (w in listOf(90, 120, 60)) {
@@ -949,7 +942,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(28), dp(12)).apply {
                 topMargin = dp(6)
             }
-            background = roundedBg(entry.color, 3)
+            background = UiKit.roundedBg(entry.color, 3, this)
         })
         val thumb = ImageView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
