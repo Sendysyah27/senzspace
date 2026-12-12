@@ -584,7 +584,8 @@ abstract class BrowserActivity : AppCompatActivity() {
     }
 
     /** Status live (v0.1.35) — satu file kecil di _live, ditulis proses
-     *  Space, dibaca Beranda: detak proses | DOM berubah | gambar berubah.
+     *  Space, dibaca Beranda: detak proses | DOM berubah | gambar
+     *  berubah | waktu start proses (runtime Dashboard).
      *  Dibatasi 1 tulis / 5 dtk supaya tidak membebani storage. */
     private fun writeLiveStatus() {
         val now = System.currentTimeMillis()
@@ -600,7 +601,15 @@ abstract class BrowserActivity : AppCompatActivity() {
         try {
             val f = FileStore.liveStatusFile(this, dataDirectorySuffix)
             f.parentFile?.mkdirs()
-            f.writeText("$lastAliveMs|$lastDomMs|$lastPixelMs")
+            // Field ke-4: waktu start proses (wall-clock ms) untuk
+            // runtime Dashboard. getStartElapsedRealtime berbasis
+            // elapsedRealtime, jadi konversi lewat selisih kedua jam
+            // pada saat tulis ini.
+            val processStartMs = now - (
+                android.os.SystemClock.elapsedRealtime() -
+                    android.os.Process.getStartElapsedRealtime()
+                )
+            f.writeText("$lastAliveMs|$lastDomMs|$lastPixelMs|$processStartMs")
         } catch (e: Exception) {
         }
     }

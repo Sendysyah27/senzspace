@@ -102,19 +102,20 @@ class MainActivity : AppCompatActivity() {
         val dialog = android.app.Dialog(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.roundedBg("#16233A", 18, this@MainActivity)
+            background = UiKit.glassBarBg(this@MainActivity, 26)
             setPadding(dp(20), dp(20), dp(20), dp(12))
         }
         root.addView(TextView(this).apply {
             text = "Buka Space tanpa ketuk"
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(UiKit.TEXT))
         })
         root.addView(TextView(this).apply {
             text = "Supaya API bisa membuka Space dari background saat layarnya mati (Android sering menghancurkan layar Space saat RAM menipis), SenzSpace butuh izin sekali: \"Tampil di atas aplikasi lain\". Tanpa izin ini, tugas API bisa mentok di \"menunggu Space tampil\"."
             textSize = 13f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, dp(12), 0, dp(12))
         })
         val grantBtn = Button(this).apply {
@@ -140,8 +141,8 @@ class MainActivity : AppCompatActivity() {
             text = "Nanti"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#5B5BD6"))
-            gravity = Gravity.END
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+            gravity = Gravity.CENTER
             setPadding(0, dp(12), dp(4), dp(8))
             setOnClickListener {
                 prefs.edit().putBoolean("overlay_asked", true).apply()
@@ -152,6 +153,7 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setBackgroundDrawable(
             android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         )
+        UiKit.applyDialogGlassBlur(dialog)
         dialog.show()
     }
 
@@ -248,6 +250,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSectionLabel: TextView
     private lateinit var tvCount: TextView
     private lateinit var tvSubtitle: TextView
+    private lateinit var tvTitle: TextView
+    private lateinit var livePill: TextView
+    private lateinit var modeToggle: View
+    private lateinit var sectionRow: View
+    private lateinit var dashboardPanel: LinearLayout
+    private lateinit var dashboardSummary: LinearLayout
+    private lateinit var dashboardList: LinearLayout
+    private var mainTab = "space"
+    private var dashboardSummaryViews: List<TextView> = emptyList()
+    private val dashboardRows = mutableMapOf<Int, Pair<TextView, TextView>>()
+    private val dashboardHandler = Handler(Looper.getMainLooper())
+    private var dashboardTicking = false
+    private val dashboardTick = object : Runnable {
+        override fun run() {
+            if (!dashboardTicking) return
+            if (mainTab == "dashboard") updateDashboard()
+            dashboardHandler.postDelayed(this, 1000L)
+        }
+    }
     private val statusViews = mutableMapOf<Int, TextView>()
     private val liveTiles = mutableMapOf<Int, LiveTile>()
     private val lockLauncher = LockGate.register(this)
@@ -322,8 +343,19 @@ class MainActivity : AppCompatActivity() {
         tvSectionLabel = findViewById(R.id.tvSectionLabel)
         tvCount = findViewById(R.id.tvCount)
         tvSubtitle = findViewById(R.id.tvSubtitle)
+        tvTitle = findViewById(R.id.tvTitle)
+        livePill = findViewById(R.id.livePill)
+        modeToggle = findViewById(R.id.modeToggle)
+        sectionRow = findViewById(R.id.sectionRow)
+        dashboardPanel = findViewById(R.id.dashboardPanel)
+        dashboardSummary = findViewById(R.id.dashboardSummary)
+        dashboardList = findViewById(R.id.dashboardList)
+        mainTab = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+            .getString("main_tab", "space") ?: "space"
         toggleLive.setOnClickListener { setMode(MODE_LIVE); renderDashboard() }
         toggleList.setOnClickListener { setMode(MODE_LIST); renderDashboard() }
+        findViewById<View>(R.id.navSpace).setOnClickListener { selectMainTab("space") }
+        findViewById<View>(R.id.navDashboard).setOnClickListener { selectMainTab("dashboard") }
         findViewById<View>(R.id.navFiles).setOnClickListener {
             startActivity(Intent(this, FileManagerActivity::class.java))
         }
@@ -357,9 +389,13 @@ class MainActivity : AppCompatActivity() {
         GuardPromoter.promoteIfNeeded(this)
         LockGate.check(this, lockLauncher)
         renderDashboard()
-        if (mode() == MODE_LIVE && !liveTicking) {
+        if (mainTab == "space" && mode() == MODE_LIVE && !liveTicking) {
             liveTicking = true
             liveHandler.postDelayed(liveTick, liveIntervalMs())
+        }
+        if (mainTab == "dashboard" && !dashboardTicking) {
+            dashboardTicking = true
+            dashboardHandler.postDelayed(dashboardTick, 1000L)
         }
     }
 
@@ -367,6 +403,8 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         liveTicking = false
         liveHandler.removeCallbacks(liveTick)
+        dashboardTicking = false
+        dashboardHandler.removeCallbacks(dashboardTick)
     }
 
     override fun onStop() {
@@ -374,20 +412,78 @@ class MainActivity : AppCompatActivity() {
         LockGate.onStopped()
     }
 
+    private fun selectMainTab(tab: String) {
+        mainTab = tab
+        getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+            .edit().putString("main_tab", tab).apply()
+        // Hentikan tick permukaan yang ditinggalkan; renderDashboard
+        // menyalakan tick permukaan aktif.
+        liveTicking = false
+        liveHandler.removeCallbacks(liveTick)
+        dashboardTicking = false
+        dashboardHandler.removeCallbacks(dashboardTick)
+        renderDashboard()
+        if (mainTab == "space" && mode() == MODE_LIVE) {
+            liveTicking = true
+            liveHandler.postDelayed(liveTick, liveIntervalMs())
+        }
+        if (mainTab == "dashboard") {
+            dashboardTicking = true
+            dashboardHandler.postDelayed(dashboardTick, 1000L)
+        }
+    }
+
+    private fun refreshNavTabs() {
+        val spaceActive = mainTab == "space"
+        val dashActive = mainTab == "dashboard"
+        fun tint(active: Boolean) = android.content.res.ColorStateList.valueOf(
+            Color.parseColor(if (active) UiKit.ACCENT else UiKit.MUTED)
+        )
+        findViewById<android.widget.ImageView>(R.id.navSpaceIcon).imageTintList = tint(spaceActive)
+        findViewById<android.widget.ImageView>(R.id.navDashboardIcon).imageTintList = tint(dashActive)
+        findViewById<TextView>(R.id.navSpaceLabel).apply {
+            setTextColor(Color.parseColor(if (spaceActive) UiKit.ACCENT else UiKit.MUTED))
+            typeface = if (spaceActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+        findViewById<TextView>(R.id.navDashboardLabel).apply {
+            setTextColor(Color.parseColor(if (dashActive) UiKit.ACCENT else UiKit.MUTED))
+            typeface = if (dashActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+    }
+
     private fun renderDashboard() {
         val spaces = SpaceRegistry.load(this)
         val live = mode() == MODE_LIVE
+        refreshNavTabs()
         toggleLive.apply {
             setBackgroundResource(if (live) R.drawable.toggle_active_bg else 0)
-            setTextColor(Color.parseColor(if (live) "#FFFFFF" else "#8A94A6"))
+            setTextColor(Color.parseColor(if (live) UiKit.TEXT else UiKit.MUTED))
             typeface = if (live) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
         toggleList.apply {
             setBackgroundResource(if (!live) R.drawable.toggle_active_bg else 0)
-            setTextColor(Color.parseColor(if (!live) "#FFFFFF" else "#8A94A6"))
+            setTextColor(Color.parseColor(if (!live) UiKit.TEXT else UiKit.MUTED))
             typeface = if (!live) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
-        tvCount.text = "${spaces.size} / 10"
+        tvCount.text = "${spaces.size} / ${SpaceRegistry.MAX_SPACES}"
+        if (mainTab == "dashboard") {
+            tvTitle.text = "Dashboard"
+            tvSubtitle.text = "Status dan runtime Space aktif"
+            livePill.visibility = View.GONE
+            modeToggle.visibility = View.GONE
+            sectionRow.visibility = View.GONE
+            spaceList.visibility = View.GONE
+            liveGrid.visibility = View.GONE
+            dashboardPanel.visibility = View.VISIBLE
+            buildDashboard(spaces)
+            updateDashboard()
+            return
+        }
+        tvTitle.text = "SenzSpace"
+        livePill.visibility = View.VISIBLE
+        modeToggle.visibility = View.VISIBLE
+        sectionRow.visibility = View.VISIBLE
+        dashboardPanel.visibility = View.GONE
         tvSubtitle.text = "${spaces.size} Space • " +
             if (live) "Semua live" else "Ruang kerja"
         tvSectionLabel.text = if (live) "SEMUA SPACE • LIVE" else "SPACE AKTIF"
@@ -401,6 +497,239 @@ class MainActivity : AppCompatActivity() {
             spaceList.visibility = View.VISIBLE
             renderSpaces()
             refreshStatusChips()
+        }
+    }
+
+    // ---------- Panel Dashboard (status + runtime Space aktif) ----------
+
+    private fun summaryCard(label: String): TextView {
+        val card = MaterialCardView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { setMargins(dp(4), 0, dp(4), 0) }
+            radius = dp(20).toFloat()
+            strokeWidth = dp(1)
+            setStrokeColor(Color.WHITE)
+            setCardBackgroundColor(Color.parseColor("#D9FFFFFF"))
+            cardElevation = dp(2).toFloat()
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(14), dp(8), dp(14))
+        }
+        val value = TextView(this).apply {
+            text = "—"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            gravity = Gravity.CENTER
+        }
+        inner.addView(value)
+        inner.addView(TextView(this).apply {
+            text = label
+            textSize = 11f
+            setTextColor(Color.parseColor(UiKit.MUTED))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, 0)
+        })
+        card.addView(inner)
+        dashboardSummary.addView(card)
+        return value
+    }
+
+    private fun buildDashboard(spaces: List<SpaceRegistry.SpaceEntry>) {
+        dashboardSummary.removeAllViews()
+        dashboardSummaryViews = listOf(
+            summaryCard("Space aktif"),
+            summaryCard("RAM bebas"),
+            summaryCard("Guard")
+        )
+        dashboardList.removeAllViews()
+        dashboardRows.clear()
+        for (entry in spaces) {
+            val rowCard = card()
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            row.addView(SpaceIcon.avatar(this, entry, 46))
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { leftMargin = dp(12) }
+            }
+            texts.addView(TextView(this).apply {
+                text = entry.name
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor(UiKit.TEXT))
+            })
+            texts.addView(TextView(this).apply {
+                text = displayUrl(entry.url)
+                textSize = 12f
+                setTextColor(Color.parseColor(UiKit.MUTED))
+            })
+            row.addView(texts)
+            val right = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+            }
+            val status = UiKit.statusChip(this, "Mati", UiKit.MUTED)
+            val runtime = TextView(this).apply {
+                text = ""
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor(UiKit.ACCENT))
+                gravity = Gravity.END
+                setPadding(0, dp(5), dp(2), 0)
+            }
+            right.addView(status)
+            right.addView(runtime)
+            row.addView(right)
+            rowCard.addView(row)
+            rowCard.setOnClickListener { openSpace(entry) }
+            rowCard.setOnLongClickListener {
+                showSpaceOptions(entry)
+                true
+            }
+            dashboardList.addView(rowCard)
+            dashboardRows[entry.slot] = status to runtime
+        }
+        if (spaces.isEmpty()) {
+            dashboardList.addView(TextView(this).apply {
+                text = "Belum ada Space terdaftar"
+                textSize = 14f
+                setTextColor(Color.parseColor(UiKit.MUTED))
+                gravity = Gravity.CENTER
+                setPadding(0, dp(24), 0, dp(24))
+            })
+        }
+    }
+
+    /** Baca status live tervalidasi Rust: (aliveMs, processStartMs).
+     *  File lama 3 field -> start 0 (runtime tidak ditampilkan). */
+    private fun readLiveStatus(suffix: String): Pair<Long, Long> {
+        return try {
+            val f = FileStore.liveStatusFile(this, suffix)
+            if (!f.exists()) return 0L to 0L
+            val validated = RustBridge.nativeBridgeParseLiveStatus(f.readText())
+            if (validated.isEmpty()) return 0L to 0L
+            val p = validated.split("|")
+            val alive = p.getOrNull(0)?.toLongOrNull() ?: 0L
+            val start = p.getOrNull(3)?.toLongOrNull() ?: 0L
+            alive to start
+        } catch (e: Exception) {
+            0L to 0L
+        }
+    }
+
+    private fun formatRuntime(ms: Long): String {
+        val totalSec = (ms / 1000).coerceAtLeast(0)
+        val days = totalSec / 86400
+        val hours = (totalSec % 86400) / 3600
+        val minutes = (totalSec % 3600) / 60
+        val seconds = totalSec % 60
+        return when {
+            days > 0 -> "${days}h ${hours}j"
+            hours > 0 -> "${hours}j ${minutes}m"
+            minutes > 0 -> "${minutes}m ${seconds}dtk"
+            else -> "${seconds}dtk"
+        }
+    }
+
+    private fun updateDashboard() {
+        if (mainTab != "dashboard") return
+        val spaces = SpaceRegistry.load(this)
+        if (spaces.map { it.slot } != dashboardRows.keys.sorted()) {
+            buildDashboard(spaces)
+        }
+        val now = System.currentTimeMillis()
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        val foregroundSuffixes = try {
+            am?.runningAppProcesses.orEmpty()
+                .filter {
+                    it.importance ==
+                        android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+                        it.importance ==
+                        android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                }
+                .mapNotNull {
+                    it.processName.removePrefix("$packageName:")
+                        .takeIf { name -> name != it.processName }
+                }
+                .toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        var active = 0
+        for (entry in spaces) {
+            val suffix = SpaceRegistry.suffixForSlot(entry.slot)
+            val (aliveMs, startMs) = readLiveStatus(suffix)
+            // Ambang sama tile_decision Rust: detak >= 30 dtk = mati.
+            val alive = aliveMs > 0 && now - aliveMs < 30_000
+            if (alive) active++
+            val (status, runtime) = dashboardRows[entry.slot] ?: continue
+            val statusText = when {
+                !alive -> "Mati"
+                suffix in foregroundSuffixes -> "Foreground"
+                else -> "Background"
+            }
+            status.text = statusText
+            status.setTextColor(Color.parseColor(when (statusText) {
+                "Foreground" -> "#248A3D"
+                "Background" -> UiKit.ACCENT
+                else -> UiKit.MUTED
+            }))
+            status.background = UiKit.chipBg(
+                this,
+                when (statusText) {
+                    "Foreground" -> "#2634C759"
+                    "Background" -> "#1F007AFF"
+                    else -> "#EDEDF2"
+                }
+            )
+            runtime.text = if (alive && startMs in 1..now) {
+                formatRuntime(now - startMs)
+            } else {
+                ""
+            }
+            (status.parent?.parent?.parent as? View)?.alpha = if (alive) 1f else 0.45f
+        }
+        if (dashboardSummaryViews.size == 3) {
+            dashboardSummaryViews[0].text = "$active/${spaces.size}"
+            val mem = android.app.ActivityManager.MemoryInfo()
+            try {
+                am?.getMemoryInfo(mem)
+            } catch (e: Exception) {
+            }
+            val availMb = mem.availMem / (1024 * 1024)
+            dashboardSummaryViews[1].text = if (availMb >= 1024) {
+                String.format("%.1f GB", availMb / 1024.0)
+            } else {
+                "$availMb MB"
+            }
+            val guardMs = try {
+                java.io.File(filesDir, "guard-heartbeat")
+                    .readText().trim().toLongOrNull() ?: 0L
+            } catch (e: Exception) {
+                0L
+            }
+            val guardAgeSec = if (guardMs > 0) (now - guardMs) / 1000 else -1
+            dashboardSummaryViews[2].apply {
+                text = when {
+                    guardAgeSec < 0 -> "Tidak ada"
+                    guardAgeSec <= 120 -> "Sehat"
+                    else -> "Stall ${guardAgeSec}dtk"
+                }
+                setTextColor(Color.parseColor(when {
+                    guardAgeSec in 0..120 -> "#248A3D"
+                    guardAgeSec > 120 -> "#C93400"
+                    else -> UiKit.MUTED
+                }))
+            }
         }
     }
 
@@ -424,11 +753,11 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
-            radius = dp(18).toFloat()
+            radius = dp(22).toFloat()
             strokeWidth = dp(1)
-            setStrokeColor(Color.parseColor("#24344D"))
-            setCardBackgroundColor(Color.parseColor("#16233A"))
-            cardElevation = 0f
+            setStrokeColor(Color.WHITE)
+            setCardBackgroundColor(Color.parseColor("#D9FFFFFF"))
+            cardElevation = dp(2).toFloat()
             isClickable = true
             isFocusable = true
         }
@@ -443,41 +772,30 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val dot = TextView(this).apply {
-            text = "●"
-            textSize = 18f
-            setTextColor(Color.parseColor(entry.color))
-        }
         val name = TextView(this).apply {
             text = entry.name
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setPadding(dp(10), 0, 0, 0)
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setPadding(dp(12), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val status = TextView(this).apply {
-            text = "Belum login"
-            textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-        }
+        val status = UiKit.statusChip(this, "Belum login", UiKit.MUTED)
         statusViews[entry.slot] = status
-        top.addView(dot)
+        top.addView(SpaceIcon.avatar(this, entry, 46))
         top.addView(name)
         top.addView(status)
         val site = TextView(this).apply {
             // Fase 6: URL tampil diputuskan Rust (ui_launcher::display_url).
             text = displayUrl(entry.url)
             textSize = 13f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, dp(8), 0, 0)
         }
         val meta = TextView(this).apply {
             text = "Terakhir aktif: —  •  0 file baru"
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, dp(4), 0, 0)
         }
         inner.addView(top)
@@ -503,7 +821,7 @@ class MainActivity : AppCompatActivity() {
         val plus = android.widget.ImageView(this).apply {
             setImageResource(R.drawable.ic_plus)
             imageTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor("#5B5BD6")
+                Color.parseColor(UiKit.ACCENT)
             )
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
         }
@@ -511,13 +829,13 @@ class MainActivity : AppCompatActivity() {
             text = "  Space baru"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val hint = TextView(this).apply {
             text = "${SpaceRegistry.load(this@MainActivity).size}/${SpaceRegistry.MAX_SPACES}"
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
         }
         inner.addView(plus)
         inner.addView(label)
@@ -564,11 +882,11 @@ class MainActivity : AppCompatActivity() {
     private fun liveTile(entry: SpaceRegistry.SpaceEntry): MaterialCardView {
         val card = MaterialCardView(this).apply {
             layoutParams = tileLayoutParams()
-            radius = dp(14).toFloat()
+            radius = dp(20).toFloat()
             strokeWidth = dp(1)
-            setStrokeColor(Color.parseColor("#24344D"))
-            setCardBackgroundColor(Color.parseColor("#16233A"))
-            cardElevation = 0f
+            setStrokeColor(Color.WHITE)
+            setCardBackgroundColor(Color.parseColor("#D9FFFFFF"))
+            cardElevation = dp(2).toFloat()
             isClickable = true
             isFocusable = true
         }
@@ -586,7 +904,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(212)
             ).apply { setMargins(dp(5), dp(5), dp(5), 0) }
-            background = roundedBg("#1B2A44", 10)
+            background = roundedBg("#EEF2F7", 14)
         }
         val placeholder = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -604,7 +922,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        for (dotColor in listOf("#F87171", "#FBBF24", "#34D399")) {
+        for (dotColor in listOf("#FF5F57", "#FEBC2E", "#28C840")) {
             chrome.addView(TextView(this).apply {
                 text = "●"
                 textSize = 8f
@@ -616,7 +934,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(58), dp(9)).apply {
                 leftMargin = dp(4)
             }
-            background = roundedBg("#24344D", 4)
+            background = roundedBg("#E5E5EA", 4)
         })
         placeholder.addView(chrome)
         for (w in listOf(90, 120, 60)) {
@@ -671,25 +989,17 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(8) }
             setPadding(dp(10), 0, dp(10), 0)
         }
-        nameRow.addView(TextView(this).apply {
-            text = "●"
-            textSize = 12f
-            setTextColor(Color.parseColor(entry.color))
-        })
+        nameRow.addView(SpaceIcon.avatar(this, entry, 28))
         nameRow.addView(TextView(this).apply {
             text = entry.name
             textSize = 12.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setPadding(dp(6), 0, 0, 0)
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setPadding(dp(8), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        val status = TextView(this).apply {
-            text = "Belum login"
+        val status = UiKit.statusChip(this, "Belum login", UiKit.MUTED).apply {
             textSize = 9f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#8A94A6"))
-            setBackgroundResource(R.drawable.chip_bg)
             setPadding(dp(8), dp(3), dp(8), dp(3))
         }
         nameRow.addView(status)
@@ -698,7 +1008,7 @@ class MainActivity : AppCompatActivity() {
         val sub = TextView(this).apply {
             text = displayUrl(entry.url) + " • 0 file baru"
             textSize = 9f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(dp(10), dp(4), dp(10), dp(10))
         }
         inner.addView(sub)
@@ -721,8 +1031,8 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(262)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#00000000"))
-                setStroke(dp(1), Color.parseColor("#24344D"), dp(6).toFloat(), dp(4).toFloat())
-                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#C7C7CC"), dp(6).toFloat(), dp(4).toFloat())
+                cornerRadius = dp(20).toFloat()
             }
             isClickable = true
             isFocusable = true
@@ -730,13 +1040,13 @@ class MainActivity : AppCompatActivity() {
         tile.addView(TextView(this).apply {
             text = "+ Space baru"
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             gravity = Gravity.CENTER
         })
         tile.addView(TextView(this).apply {
-            text = "Maks 10 Space"
+            text = "Maks ${SpaceRegistry.MAX_SPACES} Space"
             textSize = 9f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, 0)
         })
@@ -807,8 +1117,8 @@ class MainActivity : AppCompatActivity() {
             // _live/<suffix>-status.txt: alive|dom|pixels). Tanpa file
             // = Space belum pernah jalan di build ini — perlakukan
             // seperti dulu (berdasarkan thumbnail saja).
-            // Fase 7: validasi "alive|dom|pix" di Rust
-            // (bridge::parse_live_status) — persis 3 bilangan atau
+            // Fase 7: validasi "alive|dom|pix[|start]" di Rust
+            // (bridge::parse_live_status) — 3/4 bilangan atau
             // "" (perilaku identik: toLong Kotlin menolak spasi di
             // dalam field + overflow, sama seperti parse Rust).
             val liveStatus = try {
@@ -851,19 +1161,19 @@ class MainActivity : AppCompatActivity() {
                     text = statusText
                     when {
                         limit != null -> {
-                            setTextColor(Color.parseColor("#FBBF24"))
+                            setTextColor(Color.parseColor("#C93400"))
                             setBackgroundResource(R.drawable.chip_bg)
                         }
                         frozen -> {
-                            setTextColor(Color.parseColor("#8A94A6"))
+                            setTextColor(Color.parseColor(UiKit.MUTED))
                             setBackgroundResource(R.drawable.chip_bg)
                         }
                         loggedIn -> {
-                            setTextColor(Color.parseColor("#34D399"))
+                            setTextColor(Color.parseColor("#248A3D"))
                             setBackgroundResource(R.drawable.chip_live_bg)
                         }
                         else -> {
-                            setTextColor(Color.parseColor("#8A94A6"))
+                            setTextColor(Color.parseColor(UiKit.MUTED))
                             setBackgroundResource(R.drawable.chip_bg)
                         }
                     }
@@ -931,8 +1241,8 @@ class MainActivity : AppCompatActivity() {
     // ---------- Opsi Space (rename / beku / split / hapus, dipakai kedua mode) ----------
 
     // v0.1.32: menu tahan lama Space didesain ulang — bukan lagi
-    // AlertDialog polos, tapi kartu #16233A sudut 18dp: header (titik
-    // warna + nama + chip status + situs + jumlah file), tiap baris
+    // AlertDialog polos, tapi kartu kaca terang: header (avatar ikon
+    // + nama + chip status + situs + jumlah file), tiap baris
     // punya ikon SVG + label + hint kecil, Hapus Space merah.
     private fun showSpaceOptions(entry: SpaceRegistry.SpaceEntry) {
         // v0.1.20: toggle Live per Space — tahan lama kartu live di
@@ -949,28 +1259,25 @@ class MainActivity : AppCompatActivity() {
         val dialog = android.app.Dialog(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.roundedBg("#16233A", 18, this@MainActivity)
+            background = UiKit.glassBarBg(this@MainActivity, 26)
             setPadding(dp(20), dp(20), dp(20), dp(12))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        // Header: titik warna + nama + chip status
+        // Header: avatar ikon + nama + chip status
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12))
-            background = UiKit.dotBg(entry.color)
-        })
+        header.addView(SpaceIcon.avatar(this, entry, 46))
         header.addView(TextView(this).apply {
             text = entry.name
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setPadding(dp(10), 0, 0, 0)
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setPadding(dp(12), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         header.addView(TextView(this).apply {
@@ -978,7 +1285,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(statusColor))
-            setBackgroundResource(R.drawable.chip_bg)
+            background = UiKit.chipBg(this@MainActivity)
             setPadding(dp(10), dp(4), dp(10), dp(4))
         })
         root.addView(header)
@@ -986,14 +1293,14 @@ class MainActivity : AppCompatActivity() {
         root.addView(TextView(this).apply {
             text = displayUrl(entry.url) + "  •  $files file"
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, dp(8), 0, dp(8))
         })
         root.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
             )
-            setBackgroundColor(Color.parseColor("#24344D"))
+            setBackgroundColor(Color.parseColor(UiKit.SEPARATOR))
         })
         // Aksi toggle Live (dipakai baris Matikan/Nyalakan Live).
         val toggleFreeze = {
@@ -1026,26 +1333,35 @@ class MainActivity : AppCompatActivity() {
         val rows = listOf(
             MenuRow(
                 R.drawable.ic_edit, "Ubah nama",
-                "Ganti nama Space ini", "#8A94A6"
+                "Ganti nama Space ini", UiKit.MUTED
             ) { showRenameDialog(entry) },
+            MenuRow(
+                R.drawable.ic_image, "Ikon Space",
+                "Kustomisasi ikon: " + SpaceIcon.label(entry.icon), UiKit.MUTED
+            ) {
+                SpaceIcon.showPicker(this, entry.icon) { icon ->
+                    SpaceRegistry.setIcon(this, entry.slot, icon)
+                    renderDashboard()
+                }
+            },
             MenuRow(
                 if (frozen) R.drawable.ic_play else R.drawable.ic_pause,
                 if (frozen) "Nyalakan Live" else "Matikan Live",
                 if (frozen) "Hidupkan lagi gambar live di Beranda"
                 else "Berhentikan gambar live, browser tetap jalan",
-                "#8A94A6"
+                UiKit.MUTED
             ) { toggleFreeze() },
             MenuRow(
                 R.drawable.ic_columns, "Buka berdampingan",
-                "Layar terbagi atas-bawah dengan Space lain", "#8A94A6"
+                "Layar terbagi atas-bawah dengan Space lain", UiKit.MUTED
             ) { showSplitPicker(entry) },
             MenuRow(
                 R.drawable.ic_database, "Bersihkan data Space",
-                "Hapus cookie + login, file unduhan aman", "#8A94A6"
+                "Hapus cookie + login, file unduhan aman", UiKit.MUTED
             ) { showClearDataDialog(entry) },
             MenuRow(
                 R.drawable.ic_trash, "Hapus Space",
-                "Space + sesi login dihapus", "#F87171"
+                "Space + sesi login dihapus", UiKit.RED
             ) { showDeleteDialog(entry) }
         )
         var firstRow = true
@@ -1055,7 +1371,7 @@ class MainActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
                     )
-                    setBackgroundColor(Color.parseColor("#24344D"))
+                    setBackgroundColor(Color.parseColor(UiKit.SEPARATOR))
                 })
             }
             firstRow = false
@@ -1083,12 +1399,14 @@ class MainActivity : AppCompatActivity() {
                 text = row.label
                 textSize = 15f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor(row.tint))
+                setTextColor(
+                    Color.parseColor(if (row.tint == UiKit.RED) UiKit.RED else UiKit.TEXT)
+                )
             })
             texts.addView(TextView(this).apply {
                 text = row.hint
                 textSize = 12f
-                setTextColor(Color.parseColor("#8A94A6"))
+                setTextColor(Color.parseColor(UiKit.MUTED))
             })
             rowView.addView(texts)
             rowView.setOnClickListener { dialog.dismiss(); row.action() }
@@ -1098,15 +1416,16 @@ class MainActivity : AppCompatActivity() {
             text = "Batal"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#5B5BD6"))
-            gravity = Gravity.END
-            setPadding(0, dp(12), dp(4), dp(8))
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(8))
             setOnClickListener { dialog.dismiss() }
         })
         dialog.setContentView(root)
         dialog.window?.setBackgroundDrawable(
             android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         )
+        UiKit.applyDialogGlassBlur(dialog)
         dialog.show()
     }
 
@@ -1167,14 +1486,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Judul AlertDialog rata tengah (aturan header semua layar). */
+    private fun centerDialogTitle(dialog: AlertDialog) {
+        dialog.findViewById<TextView>(android.R.id.title)?.gravity = Gravity.CENTER
+        UiKit.applyDialogGlassBlur(dialog)
+    }
+
     private fun showRenameDialog(entry: SpaceRegistry.SpaceEntry) {
         val input = EditText(this).apply {
             setText(entry.name)
             setSelection(entry.name.length)
             textSize = 16f
-            setTextColor(Color.parseColor("#E8ECF4"))
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setHintTextColor(Color.parseColor(UiKit.MUTED))
+            background = UiKit.glassCardBg(this@MainActivity, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Ubah nama Space")
             .setView(input)
             .setPositiveButton("Simpan") { _, _ ->
@@ -1192,7 +1520,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+        dialog.show()
+        centerDialogTitle(dialog)
     }
 
     /** Bersihkan data Space (v0.1.30): cookie + storage + cache proses
@@ -1202,7 +1532,7 @@ class MainActivity : AppCompatActivity() {
      *  proses :spaceN masih hidup tidak selalu berhasil, cookie rusak
      *  bertahan). File unduhan TIDAK dihapus. */
     private fun showClearDataDialog(entry: SpaceRegistry.SpaceEntry) {
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Bersihkan data \"${entry.name}\"?")
             .setMessage(
                 "Cookie + data login Space ini dihapus, lalu halaman awal " +
@@ -1213,11 +1543,13 @@ class MainActivity : AppCompatActivity() {
                 openSpace(entry, clearData = true)
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+        dialog.show()
+        centerDialogTitle(dialog)
     }
 
     private fun showDeleteDialog(entry: SpaceRegistry.SpaceEntry) {
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Hapus \"${entry.name}\"?")
             .setMessage(
                 "Sesi login Space ini ikut dihapus. File unduhan di folder " +
@@ -1232,7 +1564,9 @@ class MainActivity : AppCompatActivity() {
                 renderDashboard()
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+        dialog.show()
+        centerDialogTitle(dialog)
     }
 
     private fun refreshStatusChips() {
@@ -1258,9 +1592,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 setTextColor(Color.parseColor(when {
-                    limit != null -> "#FBBF24"
-                    loggedIn -> "#4ADE80"
-                    else -> "#8A94A6"
+                    limit != null -> "#C93400"
+                    loggedIn -> "#248A3D"
+                    else -> UiKit.MUTED
                 }))
             }
         }

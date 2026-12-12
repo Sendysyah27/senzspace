@@ -11,8 +11,8 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Dialog pilih Space bergaya kartu (v0.1.32): tiap baris = titik
- *  warna Space + nama + situs + chip status (Aktif / Beku / Limit /
+/** Dialog pilih Space bergaya kartu kaca terang: tiap baris = avatar
+ *  ikon Space + nama + situs + chip status (Aktif / Beku / Limit /
  *  Belum login) — jadi kelihatan mana yang aktif dan mana yang
  *  belum login. Dipakai "Pindah Space" (BrowserActivity) dan
  *  "Buka berdampingan" (MainActivity). */
@@ -33,7 +33,7 @@ object SpacePickerDialog {
             val parts = packed.split("|", limit = 2)
             parts[0] to parts[1]
         } catch (t: Throwable) {
-            Pair("Belum login", "#8A94A6")
+            Pair("Belum login", UiKit.MUTED)
         }
     }
 
@@ -101,7 +101,7 @@ object SpacePickerDialog {
         val dialog = Dialog(ctx)
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.roundedBg("#16233A", 18, ctx)
+            background = UiKit.glassBarBg(ctx, 26)
             setPadding(
                 UiKit.dp(ctx, 20), UiKit.dp(ctx, 20),
                 UiKit.dp(ctx, 20), UiKit.dp(ctx, 12)
@@ -115,7 +115,8 @@ object SpacePickerDialog {
             text = title
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(UiKit.TEXT))
             setPadding(0, 0, 0, UiKit.dp(ctx, 8))
         })
         var first = true
@@ -127,7 +128,7 @@ object SpacePickerDialog {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 1)
                     )
-                    setBackgroundColor(Color.parseColor("#24344D"))
+                    setBackgroundColor(Color.parseColor(UiKit.SEPARATOR))
                 })
             }
             first = false
@@ -139,13 +140,8 @@ object SpacePickerDialog {
                 isClickable = true
                 isFocusable = true
             }
-            // Titik warna Space
-            row.addView(View(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    UiKit.dp(ctx, 10), UiKit.dp(ctx, 10)
-                )
-                background = UiKit.dotBg(entry.color)
-            })
+            // Avatar ikon Space (atau titik warna + inisial)
+            row.addView(SpaceIcon.avatar(ctx, entry, 42))
             // Nama + situs
             val texts = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -157,7 +153,7 @@ object SpacePickerDialog {
                 text = entry.name
                 textSize = 15f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#E8ECF4"))
+                setTextColor(Color.parseColor(UiKit.TEXT))
             })
             texts.addView(TextView(ctx).apply {
                 // Fase 6: buang skema URL diputuskan Rust
@@ -168,7 +164,7 @@ object SpacePickerDialog {
                     entry.url.removePrefix("https://").removePrefix("http://")
                 }
                 textSize = 12f
-                setTextColor(Color.parseColor("#8A94A6"))
+                setTextColor(Color.parseColor(UiKit.MUTED))
             })
             row.addView(texts)
             // Chip status
@@ -177,7 +173,7 @@ object SpacePickerDialog {
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(statusColor))
-                setBackgroundResource(R.drawable.chip_bg)
+                background = UiKit.chipBg(ctx)
                 setPadding(
                     UiKit.dp(ctx, 10), UiKit.dp(ctx, 4),
                     UiKit.dp(ctx, 10), UiKit.dp(ctx, 4)
@@ -191,13 +187,14 @@ object SpacePickerDialog {
             text = "Batal"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#5B5BD6"))
-            gravity = Gravity.END
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+            gravity = Gravity.CENTER
             setPadding(0, UiKit.dp(ctx, 12), UiKit.dp(ctx, 4), UiKit.dp(ctx, 8))
             setOnClickListener { dialog.dismiss() }
         })
         dialog.setContentView(root)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        UiKit.applyDialogGlassBlur(dialog)
         dialog.show()
     }
 }

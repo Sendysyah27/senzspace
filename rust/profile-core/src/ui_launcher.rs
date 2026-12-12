@@ -14,7 +14,7 @@
 //!   aksi — persis urutan `putExtra` di `intentFor`.
 //! - Chip status: satu sumber kebenaran di `ui_nav::space_status_text`
 //!   (Limit > Beku > Aktif > Belum login); warna dialog dipetakan di
-//!   sini (Aktif "#34D399" — beda dengan warna chip Beranda).
+//!   sini (Aktif "#248A3D" — beda dengan warna chip Beranda).
 //! - Live: thumbnail segar <60 dtk + tidak beku; `liveOnly`
 //!   fallback ke daftar asal bila tidak ada yang live.
 
@@ -120,8 +120,8 @@ pub fn launcher_plan(present_bits: u32) -> String {
 }
 
 /// Teks + warna chip status dialog (`SpacePickerDialog.statusOf`).
-/// Balik `"teks|warna"`. Warna: Limit "#FBBF24", Beku "#8A94A6",
-/// Aktif "#34D399", Belum login "#8A94A6".
+/// Balik `"teks|warna"`. Warna: Limit "#C93400", Beku "#8E8E93",
+/// Aktif "#248A3D", Belum login "#8E8E93".
 pub fn picker_status(limit: Option<&str>, frozen: bool, logged_in: bool) -> String {
     let (_, code) = ui_nav::space_status_text(limit, frozen, logged_in);
     let text = ui_nav::space_status_text_owned(limit, frozen, logged_in)
@@ -130,10 +130,10 @@ pub fn picker_status(limit: Option<&str>, frozen: bool, logged_in: bool) -> Stri
         .unwrap_or("")
         .to_string();
     let color = match code {
-        "limit" => "#FBBF24",
-        "frozen" => "#8A94A6",
-        "active" => "#34D399",
-        _ => "#8A94A6",
+        "limit" => "#C93400",
+        "frozen" => "#8E8E93",
+        "active" => "#248A3D",
+        _ => "#8E8E93",
     };
     format!("{}|{}", text, color)
 }
@@ -240,14 +240,14 @@ mod tests {
 
     #[test]
     fn picker_status_warna() {
-        assert_eq!(picker_status(Some("LIMIT"), false, false), "Limit|#FBBF24");
+        assert_eq!(picker_status(Some("LIMIT"), false, false), "Limit|#C93400");
         assert_eq!(
             picker_status(Some("04.30"), false, false),
-            "Limit • 04.30|#FBBF24"
+            "Limit • 04.30|#C93400"
         );
-        assert_eq!(picker_status(None, true, true), "Beku|#8A94A6");
-        assert_eq!(picker_status(None, false, true), "Aktif|#34D399");
-        assert_eq!(picker_status(None, false, false), "Belum login|#8A94A6");
+        assert_eq!(picker_status(None, true, true), "Beku|#8E8E93");
+        assert_eq!(picker_status(None, false, true), "Aktif|#248A3D");
+        assert_eq!(picker_status(None, false, false), "Belum login|#8E8E93");
     }
 
     #[test]

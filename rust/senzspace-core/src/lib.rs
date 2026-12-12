@@ -154,6 +154,34 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeRegistryAdd(
     }
 }
 
+/// JNI: `RustBridge.nativeRegistryAddWithIcon(json, name, color, url,
+/// icon)` — tambah Space dengan ikon kustomisasi. Balik packed
+/// `"<slot>\n<json>"`, atau null bila penuh.
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeRegistryAddWithIcon(
+    mut env: JNIEnv,
+    _class: JClass,
+    json: JString,
+    name: JString,
+    color: JString,
+    url: JString,
+    icon: JString,
+) -> jstring {
+    let (Some(json), Some(name), Some(color), Some(url), Some(icon)) = (
+        get_string(&mut env, &json),
+        get_string(&mut env, &name),
+        get_string(&mut env, &color),
+        get_string(&mut env, &url),
+        get_string(&mut env, &icon),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    match slot_registry::add_entry_with_icon(&json, &name, &color, &url, &icon) {
+        Some((slot, new_json)) => new_jstring(&mut env, &pack_add(slot, &new_json)),
+        None => std::ptr::null_mut(),
+    }
+}
+
 /// JNI: `RustBridge.nativeRegistryRename(json, slot, newName)` — balik
 /// packed `"changed=0|1\n<json>"` (`changed=0` bila slot tidak ada).
 #[no_mangle]
@@ -170,6 +198,24 @@ pub extern "system" fn Java_id_senzspace_RustBridge_nativeRegistryRename(
         return std::ptr::null_mut();
     };
     let (new_json, changed) = slot_registry::rename_entry(&json, slot, &new_name);
+    new_jstring(&mut env, &pack_changed(changed, &new_json))
+}
+
+/// JNI: `RustBridge.nativeRegistrySetIcon(json, slot, icon)` — balik
+/// packed `"changed=0|1\n<json>"` (`changed=0` bila slot tidak ada).
+#[no_mangle]
+pub extern "system" fn Java_id_senzspace_RustBridge_nativeRegistrySetIcon(
+    mut env: JNIEnv,
+    _class: JClass,
+    json: JString,
+    slot: jint,
+    icon: JString,
+) -> jstring {
+    let (Some(json), Some(icon)) = (get_string(&mut env, &json), get_string(&mut env, &icon))
+    else {
+        return std::ptr::null_mut();
+    };
+    let (new_json, changed) = slot_registry::set_icon_entry(&json, slot, &icon);
     new_jstring(&mut env, &pack_changed(changed, &new_json))
 }
 

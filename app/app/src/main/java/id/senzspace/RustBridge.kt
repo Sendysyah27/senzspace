@@ -44,9 +44,19 @@ object RustBridge {
     @JvmStatic
     external fun nativeRegistryAdd(json: String, name: String, color: String, url: String): String?
 
+    /** Tambah Space dengan ikon. Balik "<slot>\n<json>", null bila penuh. */
+    @JvmStatic
+    external fun nativeRegistryAddWithIcon(
+        json: String, name: String, color: String, url: String, icon: String
+    ): String?
+
     /** Rename Space di slot. Balik "changed=0|1\n<json>". */
     @JvmStatic
     external fun nativeRegistryRename(json: String, slot: Int, newName: String): String
+
+    /** Ganti/hapus ikon Space. Balik "changed=0|1\n<json>". */
+    @JvmStatic
+    external fun nativeRegistrySetIcon(json: String, slot: Int, icon: String): String
 
     /** Hapus Space di slot. Balik JSON baru. */
     @JvmStatic

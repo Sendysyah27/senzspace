@@ -27,7 +27,8 @@ object SpaceRegistry {
         val name: String,
         val color: String,
         val url: String,
-        val preset: Boolean
+        val preset: Boolean,
+        val icon: String = ""
     )
 
     val PALETTE = listOf(
@@ -99,7 +100,8 @@ object SpaceRegistry {
                     o.getString("name"),
                     o.getString("color"),
                     o.getString("url"),
-                    o.optBoolean("preset", false)
+                    o.optBoolean("preset", false),
+                    o.optString("icon", "")
                 )
             )
         }
@@ -113,7 +115,8 @@ object SpaceRegistry {
             o.getString("name"),
             o.getString("color"),
             o.getString("url"),
-            o.optBoolean("preset", false)
+            o.optBoolean("preset", false),
+            o.optString("icon", "")
         )
     }
 
@@ -126,6 +129,7 @@ object SpaceRegistry {
                 put("color", e.color)
                 put("url", e.url)
                 put("preset", e.preset)
+                if (e.icon.isNotEmpty()) put("icon", e.icon)
             })
         }
         return arr.toString()
@@ -188,10 +192,14 @@ object SpaceRegistry {
     }
 
     /** Tambah Space di slot kosong pertama. Null bila sudah 30 Space. */
-    fun add(ctx: Context, name: String, color: String, url: String): SpaceEntry? {
+    fun add(
+        ctx: Context, name: String, color: String, url: String, icon: String = ""
+    ): SpaceEntry? {
         return try {
             val json = loadJsonViaRust(ctx)
-            val packed = RustBridge.nativeRegistryAdd(json, name, color, url) ?: return null
+            val packed = RustBridge.nativeRegistryAddWithIcon(
+                json, name, color, url, icon
+            ) ?: return null
             val nl = packed.indexOf('\n')
             if (nl < 0) throw IllegalStateException("Rust add: packed buruk")
             val slot = packed.substring(0, nl).toInt()
@@ -216,6 +224,19 @@ object SpaceRegistry {
             if (changed) saveJson(ctx, newJson)
         } catch (t: Throwable) {
             // Fase 5: fallback dihapus: no-op (aman: tidak ada efek samping yang hilang di jalur ini).
+        }
+    }
+
+    /** Ganti/hapus ikon kustomisasi Space ("" = titik warna + inisial). */
+    fun setIcon(ctx: Context, slot: Int, icon: String) {
+        try {
+            val json = loadJsonViaRust(ctx)
+            val (newJson, changed) = unpackChanged(
+                RustBridge.nativeRegistrySetIcon(json, slot, icon)
+            )
+            if (changed) saveJson(ctx, newJson)
+        } catch (t: Throwable) {
+            // No-op aman bila native gagal, pola rename.
         }
     }
 

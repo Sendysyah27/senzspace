@@ -27,8 +27,27 @@ use serde::{Deserialize, Serialize};
 /// Batas maksimal Space (D1) — sama dengan `SpaceRegistry.MAX_SPACES`.
 pub const MAX_SPACES: usize = 30;
 
+/// Nama ikon Space yang dikenal (paket ikon bawaan). String kosong =
+/// tanpa ikon (titik warna + inisial). Nama di luar daftar dinormalkan
+/// menjadi kosong supaya registry lama/asing tidak menunjuk aset hilang.
+pub const SPACE_ICONS: [&str; 12] = [
+    "kucing", "robot", "roket", "panda", "hantu", "planet", "kopi",
+    "jamur", "rubah", "burung-hantu", "paus", "bintang",
+];
+
+/// Normalkan nama ikon ke daftar dikenal; selain itu kosong.
+pub fn normalize_icon(icon: &str) -> String {
+    if SPACE_ICONS.contains(&icon) {
+        icon.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// Satu entri Space. Urutan field = urutan kunci JSON org.json
-/// (slot, name, color, url, preset).
+/// (slot, name, color, url, preset, icon). `icon` opsional: JSON lama
+/// tanpa field ini tetap parse dengan default kosong, dan nilai kosong
+/// tidak ditulis supaya bentuk JSON lama tidak berubah.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotEntry {
     pub slot: i32,
@@ -37,6 +56,8 @@ pub struct SlotEntry {
     pub url: String,
     #[serde(default)]
     pub preset: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 impl SlotEntry {
@@ -47,6 +68,7 @@ impl SlotEntry {
             color: color.to_string(),
             url: url.to_string(),
             preset,
+            icon: String::new(),
         }
     }
 }
@@ -158,15 +180,43 @@ pub fn load_effective(raw: Option<&str>) -> (String, bool) {
 /// JSON rusak -> diperlakukan sebagai seed (seperti `load()` Kotlin
 /// yang mengembalikan seed saat parse gagal).
 pub fn add_entry(json: &str, name: &str, color: &str, url: &str) -> Option<(i32, String)> {
+    add_entry_with_icon(json, name, color, url, "")
+}
+
+/// Tambah Space dengan ikon kustomisasi (nama dikenal atau kosong).
+pub fn add_entry_with_icon(
+    json: &str,
+    name: &str,
+    color: &str,
+    url: &str,
+    icon: &str,
+) -> Option<(i32, String)> {
     let mut entries = parse_entries(json).unwrap_or_else(|_| seed_entries());
     if entries.len() >= MAX_SPACES {
         return None;
     }
     let used: std::collections::HashSet<i32> = entries.iter().map(|e| e.slot).collect();
     let slot = (1..=MAX_SPACES as i32).find(|s| !used.contains(s))?;
-    entries.push(SlotEntry::new(slot, name, color, url, false));
+    let mut entry = SlotEntry::new(slot, name, color, url, false);
+    entry.icon = normalize_icon(icon);
+    entries.push(entry);
     sort_entries(&mut entries);
     Some((slot, serialize_entries(&entries)))
+}
+
+/// Ganti/hapus ikon Space di slot. Kembalikan `(json, changed)` —
+/// `changed = false` bila slot tidak ada. Ikon tidak dikenal menjadi
+/// kosong (titik warna + inisial).
+pub fn set_icon_entry(json: &str, slot: i32, icon: &str) -> (String, bool) {
+    let mut entries = parse_entries(json).unwrap_or_else(|_| seed_entries());
+    match entries.iter_mut().find(|e| e.slot == slot) {
+        Some(e) => {
+            e.icon = normalize_icon(icon);
+            sort_entries(&mut entries);
+            (serialize_entries(&entries), true)
+        }
+        None => (serialize_entries(&entries), false),
+    }
 }
 
 /// Rename Space di slot. Kembalikan `(json, changed)` — `changed = false`
@@ -480,6 +530,43 @@ mod tests {
         assert_eq!(activity_simple_name(30), "Space30Activity");
         assert_eq!(activity_simple_name(0), "Space10Activity");
         assert_eq!(activity_simple_name(31), "Space10Activity");
+    }
+
+    #[test]
+    fn ikon_opsional_json_lama_dan_normalisasi() {
+        let lama = r##"[{"slot":1,"name":"A","color":"#111111","url":"https://a.com","preset":true}]"##;
+        let entries = parse_entries(lama).unwrap();
+        assert_eq!(entries[0].icon, "");
+        assert_eq!(serialize_entries(&entries), lama);
+
+        let (slot, json) =
+            add_entry_with_icon("[]", "Baru", "#111111", "https://a.com", "kucing").unwrap();
+        assert_eq!(slot, 1);
+        assert_eq!(parse_entries(&json).unwrap()[0].icon, "kucing");
+        assert!(json.contains(r##""icon":"kucing""##));
+
+        let (_, json) =
+            add_entry_with_icon("[]", "Baru", "#111111", "https://a.com", "asing").unwrap();
+        assert_eq!(parse_entries(&json).unwrap()[0].icon, "");
+        assert!(!json.contains("icon"));
+    }
+
+    #[test]
+    fn ganti_dan_hapus_ikon_space() {
+        let (json, changed) = set_icon_entry(&seed_json(), 2, "burung-hantu");
+        assert!(changed);
+        assert_eq!(
+            parse_entries(&json).unwrap().iter().find(|e| e.slot == 2).unwrap().icon,
+            "burung-hantu"
+        );
+        let (json, changed) = set_icon_entry(&json, 2, "");
+        assert!(changed);
+        assert_eq!(
+            parse_entries(&json).unwrap().iter().find(|e| e.slot == 2).unwrap().icon,
+            ""
+        );
+        let (_, changed) = set_icon_entry(&seed_json(), 42, "panda");
+        assert!(!changed);
     }
 
     #[test]

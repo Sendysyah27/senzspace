@@ -267,19 +267,22 @@ pub fn studio_maybe_run(host: Option<&str>, action: Option<&str>, running: bool)
     }
 }
 
-/// Parse file `_live/<suffix>-status.txt` (`alive|dom|pixels`, 3 bidang)
-/// -> "alive|dom|pix" tervalidasi, atau "" bila tidak ada / rusak.
-/// Dipakai `MainActivity.refreshLiveTiles` + guard LRU.
+/// Parse file `_live/<suffix>-status.txt`.
+/// Format lama `alive|dom|pixels` (3 bidang) dan format baru
+/// `alive|dom|pixels|processStartMs` (4 bidang) sama-sama diterima;
+/// hasil tervalidasi mempertahankan jumlah bidang aslinya, atau ""
+/// bila tidak ada / rusak. Dipakai `MainActivity.refreshLiveTiles`,
+/// panel Dashboard (runtime), + guard LRU.
 pub fn parse_live_status(text: &str) -> String {
     let p: Vec<&str> = text.trim().split('|').collect();
-    if p.len() != 3 {
+    if p.len() != 3 && p.len() != 4 {
         return String::new();
     }
     let ok = p.iter().all(|s| s.parse::<i64>().is_ok());
     if !ok {
         return String::new();
     }
-    format!("{}|{}|{}", p[0], p[1], p[2])
+    p.join("|")
 }
 
 /// Suffix Space yang prosesnya hidup (`KeepAliveService.liveSpaceSuffixes`):
@@ -418,12 +421,13 @@ pub fn guard_restore_result(packed: &str) -> String {
 }
 
 /// Aktivitas terakhir Space (`lastActivityMs`): isi file status
-/// `_live` ("alive|dom|pix") -> max(dom, pix) bila > 0, selain itu
+/// `_live` ("alive|dom|pix" / +"|processStartMs") -> max(dom, pix)
+/// bila > 0, selain itu
 /// mtime thumbnail. `thumb_ms` = mtime thumbnail (0 bila tidak ada).
 pub fn guard_last_activity(status_text: Option<&str>, thumb_ms: i64) -> i64 {
     if let Some(text) = status_text {
         let p: Vec<&str> = text.trim().split('|').collect();
-        if p.len() == 3 {
+        if p.len() == 3 || p.len() == 4 {
             let dom = p[1].parse::<i64>().unwrap_or(0);
             let pix = p[2].parse::<i64>().unwrap_or(0);
             let m = dom.max(pix);
@@ -646,7 +650,9 @@ mod tests {
         assert_eq!(parse_live_status("1|1700000000000|1700000001000"), "1|1700000000000|1700000001000");
         assert_eq!(parse_live_status("  0|0|0  "), "0|0|0");
         assert_eq!(parse_live_status("1|2"), "");
-        assert_eq!(parse_live_status("1|2|3|4"), "");
+        assert_eq!(parse_live_status("1|2|3|4"), "1|2|3|4");
+        assert_eq!(parse_live_status("1|2|3|4|5"), "");
+        assert_eq!(parse_live_status("1|2|3|rusak"), "");
         assert_eq!(parse_live_status("a|2|3"), "");
         assert_eq!(parse_live_status(""), "");
         let names = "[\"id.senzspace.debug:space1\",\"id.senzspace.debug:aistudio\",\"id.senzspace.debug:watchdog\",\"com.other.app:space2\",\"id.senzspace.debug:space10\"]";
@@ -817,10 +823,10 @@ mod tests {
 
     #[test]
     fn guard_last_activity_edges() {
-        // pix > dom; negatif -> jatuh ke thumb; 4 field -> thumb.
+        // pix > dom; negatif -> jatuh ke thumb; 4 field (runtime) diterima.
         assert_eq!(guard_last_activity(Some("1|100|300"), 50), 300);
         assert_eq!(guard_last_activity(Some("1|-5|-9"), 42), 42);
-        assert_eq!(guard_last_activity(Some("1|2|3|4"), 42), 42);
+        assert_eq!(guard_last_activity(Some("1|2|3|4"), 42), 3);
         // Spasi di sekeliling -> trim dulu; field non-angka -> 0.
         assert_eq!(guard_last_activity(Some("  1|100|200  "), 50), 200);
         assert_eq!(guard_last_activity(Some("x|y|z"), 66), 66);
@@ -841,7 +847,7 @@ mod tests {
         assert_eq!(parse_live_status("1|2|3 "), "1|2|3");
         // Jumlah field salah / kosong.
         assert_eq!(parse_live_status("1|2"), "");
-        assert_eq!(parse_live_status("1|2|3|4"), "");
+        assert_eq!(parse_live_status("1|2|3|4"), "1|2|3|4");
         assert_eq!(parse_live_status(""), "");
         assert_eq!(parse_live_status("1||3"), "");
         assert_eq!(parse_live_status("0|0|0"), "0|0|0");

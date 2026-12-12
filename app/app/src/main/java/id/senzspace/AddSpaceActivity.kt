@@ -23,6 +23,8 @@ class AddSpaceActivity : AppCompatActivity() {
 
     private var selectedSite = "https://claude.ai"
     private var selectedColor = SpaceRegistry.PALETTE[0]
+    private var selectedIcon = ""
+    private lateinit var iconRow: LinearLayout
     private lateinit var urlInput: EditText
     private lateinit var colorRow: LinearLayout
     private val siteButtons = mutableListOf<Button>()
@@ -45,26 +47,29 @@ class AddSpaceActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B1220"))
-            setPadding(40, 48, 40, 48)
+            setBackgroundColor(Color.parseColor(UiKit.BG))
+            setPadding(UiKit.dp(this@AddSpaceActivity, 20), UiKit.dp(this@AddSpaceActivity, 24),
+                UiKit.dp(this@AddSpaceActivity, 20), UiKit.dp(this@AddSpaceActivity, 24))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
 
         val title = TextView(this).apply {
             text = "Space baru"
-            textSize = 20f
+            textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setPadding(0, 0, 0, 8)
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setPadding(0, 0, 0, UiKit.dp(this@AddSpaceActivity, 4))
         }
         val sub = TextView(this).apply {
             text = "Satu akun = satu Space. Maksimal 30 Space (D1)."
             textSize = 12f
-            setTextColor(Color.parseColor("#8A94A6"))
-            setPadding(0, 0, 0, 32)
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(UiKit.MUTED))
+            setPadding(0, 0, 0, UiKit.dp(this@AddSpaceActivity, 24))
         }
         root.addView(title)
         root.addView(sub)
@@ -73,10 +78,10 @@ class AddSpaceActivity : AppCompatActivity() {
         val nameInput = EditText(this).apply {
             hint = "cth: Claude 7"
             textSize = 13.5f
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setHintTextColor(Color.parseColor("#8A94A6"))
-            setBackgroundColor(Color.parseColor("#16233A"))
-            setPadding(26, 22, 26, 22)
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setHintTextColor(Color.parseColor(UiKit.MUTED))
+            background = UiKit.glassCardBg(this@AddSpaceActivity, 14)
+            setPadding(UiKit.dp(this@AddSpaceActivity, 14), UiKit.dp(this@AddSpaceActivity, 12), UiKit.dp(this@AddSpaceActivity, 14), UiKit.dp(this@AddSpaceActivity, 12))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -102,9 +107,12 @@ class AddSpaceActivity : AppCompatActivity() {
                 text = labelText
                 textSize = 13f
                 minimumHeight = 72
-                setTextColor(Color.WHITE)
-                setBackgroundColor(
-                    Color.parseColor(if (url == selectedSite) "#5B5BD6" else "#24344D")
+                setTextColor(
+                    Color.parseColor(if (url == selectedSite) "#FFFFFF" else UiKit.TEXT)
+                )
+                background = UiKit.roundedBg(
+                    if (url == selectedSite) UiKit.ACCENT else "#FFFFFF",
+                    14, this@AddSpaceActivity
                 )
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -125,10 +133,10 @@ class AddSpaceActivity : AppCompatActivity() {
         urlInput = EditText(this).apply {
             hint = "https://…"
             textSize = 13.5f
-            setTextColor(Color.parseColor("#E8ECF4"))
-            setHintTextColor(Color.parseColor("#8A94A6"))
-            setBackgroundColor(Color.parseColor("#16233A"))
-            setPadding(26, 22, 26, 22)
+            setTextColor(Color.parseColor(UiKit.TEXT))
+            setHintTextColor(Color.parseColor(UiKit.MUTED))
+            background = UiKit.glassCardBg(this@AddSpaceActivity, 14)
+            setPadding(UiKit.dp(this@AddSpaceActivity, 14), UiKit.dp(this@AddSpaceActivity, 12), UiKit.dp(this@AddSpaceActivity, 14), UiKit.dp(this@AddSpaceActivity, 12))
             visibility = android.view.View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -169,12 +177,37 @@ class AddSpaceActivity : AppCompatActivity() {
         }
         root.addView(colorRow)
 
+        root.addView(label("IKON SPACE"))
+        iconRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.glassCardBg(this@AddSpaceActivity, 18)
+            setPadding(
+                UiKit.dp(this@AddSpaceActivity, 14), UiKit.dp(this@AddSpaceActivity, 10),
+                UiKit.dp(this@AddSpaceActivity, 14), UiKit.dp(this@AddSpaceActivity, 10)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiKit.dp(this@AddSpaceActivity, 24) }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                SpaceIcon.showPicker(this@AddSpaceActivity, selectedIcon) { icon ->
+                    selectedIcon = icon
+                    refreshIconRow(nameInput.text.toString())
+                }
+            }
+        }
+        root.addView(iconRow)
+        refreshIconRow("")
+
         val cta = Button(this).apply {
             text = "Buat Space & Login"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#5B5BD6"))
+            setBackgroundResource(R.drawable.btn_primary)
             minimumHeight = 104 // 52dp
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -201,7 +234,7 @@ class AddSpaceActivity : AppCompatActivity() {
                 Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val entry = SpaceRegistry.add(this, name, selectedColor, url!!)
+            val entry = SpaceRegistry.add(this, name, selectedColor, url!!, selectedIcon)
             if (entry == null) {
                 Toast.makeText(this, "Maksimal 30 Space", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
@@ -217,17 +250,54 @@ class AddSpaceActivity : AppCompatActivity() {
         }
         root.addView(cta)
 
-        setContentView(root)
+        setContentView(android.widget.ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor(UiKit.BG))
+            addView(root)
+        })
     }
 
     
+
+    private fun refreshIconRow(name: String) {
+        iconRow.removeAllViews()
+        iconRow.addView(
+            SpaceIcon.avatar(
+                this, selectedIcon, selectedColor,
+                name.ifBlank { "Space" }, 48
+            )
+        )
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { leftMargin = UiKit.dp(this@AddSpaceActivity, 12) }
+        }
+        texts.addView(TextView(this).apply {
+            text = SpaceIcon.label(selectedIcon)
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.TEXT))
+        })
+        texts.addView(TextView(this).apply {
+            text = "Ketuk untuk memilih ikon"
+            textSize = 12f
+            setTextColor(Color.parseColor(UiKit.MUTED))
+        })
+        iconRow.addView(texts)
+        iconRow.addView(TextView(this).apply {
+            text = "Pilih"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(UiKit.ACCENT))
+        })
+    }
 
     private fun label(text: String): TextView {
         return TextView(this).apply {
             this.text = text
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#8A94A6"))
+            setTextColor(Color.parseColor(UiKit.MUTED))
             setPadding(0, 0, 0, 12)
         }
     }
@@ -239,8 +309,11 @@ class AddSpaceActivity : AppCompatActivity() {
                 "AI Studio" -> "https://aistudio.google.com"
                 else -> ""
             }
-            btn.setBackgroundColor(
-                Color.parseColor(if (url == selectedSite) "#5B5BD6" else "#24344D")
+            btn.setTextColor(
+                Color.parseColor(if (url == selectedSite) "#FFFFFF" else UiKit.TEXT)
+            )
+            btn.background = UiKit.roundedBg(
+                if (url == selectedSite) UiKit.ACCENT else "#FFFFFF", 14, this
             )
         }
     }
