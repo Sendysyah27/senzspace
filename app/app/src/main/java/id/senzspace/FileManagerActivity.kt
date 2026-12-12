@@ -1462,7 +1462,11 @@ class FileManagerActivity : AppCompatActivity() {
         }
 
     private fun showMoveDialog(entries: List<File>) {
-        val dests = FileStore.visibleFolders(this)
+        val registry = SpaceRegistry.load(this)
+        val entryBySuffix = registry.associateBy {
+            SpaceRegistry.suffixForSlot(it.slot)
+        }
+        val dests = FileStore.visibleFolders(this, registry)
         // Fase 6: judul dialog diputuskan Rust (ui_files::move_title).
         val title = try {
             RustBridge.nativeUiFilesMoveTitle(entries.size.toLong())
@@ -1482,7 +1486,7 @@ class FileManagerActivity : AppCompatActivity() {
                 setPadding(dp(4), dp(6), dp(4), dp(6))
             }
             // Avatar ikon Space (utang 2A) / ikon folder bersama.
-            row.addView(folderAvatar(dest))
+            row.addView(folderAvatar(dest, entryBySuffix[dest.key]))
             row.addView(TextView(this).apply {
                 text = dest.name
                 textSize = 15f

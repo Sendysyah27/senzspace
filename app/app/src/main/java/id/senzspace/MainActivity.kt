@@ -897,7 +897,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(212)
             ).apply { setMargins(dp(5), dp(5), dp(5), 0) }
-            background = UiKit.roundedBg("#EEF2F7", 14, this)
+            background = UiKit.roundedBg("#EEF2F7", 14, this@MainActivity)
         }
         val placeholder = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -927,7 +927,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(58), dp(9)).apply {
                 leftMargin = dp(4)
             }
-            background = UiKit.roundedBg("#E5E5EA", 4, this)
+            background = UiKit.roundedBg("#E5E5EA", 4, this@MainActivity)
         })
         placeholder.addView(chrome)
         for (w in listOf(90, 120, 60)) {
@@ -942,7 +942,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(28), dp(12)).apply {
                 topMargin = dp(6)
             }
-            background = UiKit.roundedBg(entry.color, 3, this)
+            background = UiKit.roundedBg(entry.color, 3, this@MainActivity)
         })
         val thumb = ImageView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
