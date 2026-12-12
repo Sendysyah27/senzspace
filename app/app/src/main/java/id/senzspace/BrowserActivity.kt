@@ -1051,8 +1051,9 @@ abstract class BrowserActivity : AppCompatActivity() {
         popupView = popup
         // Tampilkan pop-up di tempat WebView utama; halaman claude.ai
         // tetap hidup di belakang (tidak dinavigasi pergi) supaya bisa
-        // menerima token lewat window.opener.
-        rootLayout.addView(popup, 1)
+        // menerima token lewat window.opener. Indeks 2 = tepat di
+        // bawah top bar + strip aksen (anak root: bar, strip, WebView).
+        rootLayout.addView(popup, 2)
         webView.visibility = android.view.View.GONE
         popup.visibility = android.view.View.VISIBLE
         (resultMsg.obj as WebView.WebViewTransport).webView = popup
@@ -1133,6 +1134,7 @@ abstract class BrowserActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(UiKit.BG))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1148,27 +1150,66 @@ abstract class BrowserActivity : AppCompatActivity() {
         // Sengaja TIDAK ada tombol Tutup/Matikan Space di sini — Space
         // harus tetap hidup untuk Multi Live + guard anti-kill; yang mau
         // menghapus Space pakai tahan-lama di Beranda.
+        // iOS light glass: bar kaca terang (putih transparan + stroke
+        // putih + elevasi lembut, tanpa blur — permukaan diam di atas
+        // WebView). Identitas warna Space tetap tampil sebagai strip
+        // aksen tipis di bawah bar + avatar ikon Space, jadi aturan
+        // anti-salah-akun tidak hilang walau bar tidak lagi berwarna
+        // penuh. Entri registry dibaca sekali untuk ikon + nomor slot;
+        // gagal baca = avatar titik warna + inisial, judul tetap nama.
+        val selfEntry = try {
+            SpaceRegistry.load(this).firstOrNull {
+                SpaceRegistry.suffixForSlot(it.slot) == dataDirectorySuffix
+            }
+        } catch (e: Exception) {
+            null
+        }
         val topBarLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor(color))
-            setPadding(24, 24, 24, 24)
+            background = UiKit.glassBarBg(this@BrowserActivity, 0)
+            elevation = dp(2).toFloat()
+            setPadding(dp(14), dp(8), dp(8), dp(8))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        val topBar = TextView(this).apply {
-            text = "● $name  —  SenzSpace S1"
-            textSize = 16f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            // Satu baris, dipotong "…" bila sempit (jendela mengambang /
-            // split-screen): nama yang wrap 4 baris (kejadian HP 23:08)
-            // mendorong tombol keluar layar.
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        topBarLayout.addView(
+            SpaceIcon.avatar(this, selfEntry?.icon ?: "", color, name, 38)
+        )
+        // Judul rata tengah (aturan header semua layar): nama Space
+        // tebal + subjudul muted "SenzSpace S<slot>".
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { leftMargin = dp(10) }
+            addView(TextView(this@BrowserActivity).apply {
+                text = name
+                textSize = 16f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.parseColor(UiKit.TEXT))
+                gravity = android.view.Gravity.CENTER
+                // Satu baris, dipotong "…" bila sempit (jendela
+                // mengambang / split-screen): nama yang wrap 4 baris
+                // (kejadian HP 23:08) mendorong tombol keluar layar.
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            addView(TextView(this@BrowserActivity).apply {
+                text = if (selfEntry != null) {
+                    "SenzSpace S${selfEntry.slot}"
+                } else {
+                    "SenzSpace"
+                }
+                textSize = 11f
+                setTextColor(Color.parseColor(UiKit.MUTED))
+                gravity = android.view.Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
         }
         // Ikon top bar (v0.1.12): vektor garis minimalis gaya Feather/
         // Lucide (bukan lagi huruf yang tampilannya beda-beda
@@ -1177,11 +1218,18 @@ abstract class BrowserActivity : AppCompatActivity() {
         fun topBarIcon(iconRes: Int, description: String): android.widget.ImageButton =
             android.widget.ImageButton(this).apply {
                 setImageResource(iconRes)
+                // Ikon vektor stroke putih ditint gelap di atas kaca
+                // terang; tombolnya chip terang membulat.
+                imageTintList = android.content.res.ColorStateList.valueOf(
+                    Color.parseColor(UiKit.TEXT)
+                )
                 contentDescription = description
                 scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                setBackgroundColor(Color.parseColor("#00000000"))
+                background = UiKit.roundedBg("#EDEDF2", 14, this@BrowserActivity)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                    leftMargin = dp(6)
+                }
             }
         val minimizeBtn = topBarIcon(R.drawable.ic_chevron_down, "Minimize")
         minimizeBtn.setOnClickListener { goToDashboard() }
@@ -1202,9 +1250,14 @@ abstract class BrowserActivity : AppCompatActivity() {
         // Unduhan: ikon + badge angka kecil di pojok kanan atas
         // (jumlah file di folder Space ini; tap → File Manager).
         val downloadWrap = android.widget.FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                leftMargin = dp(6)
+            }
         }
         downloadBtn = topBarIcon(R.drawable.ic_download, "Unduhan")
+        // Di dalam wrap: tanpa margin kiri (margin ada di wrap-nya),
+        // supaya badge tetap pas di pojok kanan atas tombol.
+        (downloadBtn.layoutParams as LinearLayout.LayoutParams).leftMargin = 0
         downloadBtn.setOnClickListener {
             val intent = android.content.Intent(this, FileManagerActivity::class.java)
             intent.putExtra(FileManagerActivity.EXTRA_FOLDER, dataDirectorySuffix)
@@ -1240,6 +1293,13 @@ abstract class BrowserActivity : AppCompatActivity() {
         addTouchAnimation(downloadWrap)
         root.addView(topBarLayout)
         topBarView = topBarLayout
+        // Strip aksen warna Space (anti-salah-akun) di bawah bar kaca.
+        root.addView(android.view.View(this).apply {
+            setBackgroundColor(Color.parseColor(color))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3)
+            )
+        })
 
         webView = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
