@@ -3960,6 +3960,14 @@ abstract class BrowserActivity : AppCompatActivity() {
               }
             };
           } catch(e) {}
+          try {
+            var _open = window.open;
+            window.open = function(u){ try { window.SenzBlob.onBlobDiag('window-open: ' + String(u).slice(0, 80), window.__senzBridgeNonce || ''); } catch(e) {} return _open.apply(window, arguments); };
+            var _create = URL.createObjectURL.bind(URL);
+            URL.createObjectURL = function(b){ var u = _create(b); try { window.SenzBlob.onBlobDiag('create-object-url: ' + (b && b.type) + ' ' + (b && b.size), window.__senzBridgeNonce || ''); } catch(e) {} return u; };
+            var _aclick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function(){ try { window.SenzBlob.onBlobDiag('anchor-click: ' + (this.href || '').slice(0, 80) + ' dl=' + (this.getAttribute('download') || ''), window.__senzBridgeNonce || ''); } catch(e) {} return _aclick.call(this); };
+          } catch(e) {}
           document.addEventListener('click', function(e){
             var b = e.target && e.target.closest ? e.target.closest('button,[role="button"]') : null;
             if (b) {
