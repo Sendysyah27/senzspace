@@ -1359,6 +1359,11 @@ abstract class BrowserActivity : AppCompatActivity() {
                     logEvent("MULAI: $url")
                     // v0.1.85 (audit CODE-02): nonce jembatan, awal.
                     injectBridgeNonce()
+                    // v0.1.97: polyfill save-picker sedini mungkin —
+                    // AI Studio mendeteksi fitur saat app boot; inject
+                    // di onPageFinished terlambat, tombol unduh tetap
+                    // diam (tes Sendy 13 Des 10:49, log kosong).
+                    ensureBlobCoreInjected(url)
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
@@ -3936,7 +3941,11 @@ abstract class BrowserActivity : AppCompatActivity() {
         (function(){
           if (window.__senzSavePicker) return;
           window.__senzSavePicker = true;
-          if (window.showSaveFilePicker) return;
+          try { window.SenzBlob.onBlobDiag('save-picker siap', window.__senzBridgeNonce || ''); } catch(e) {}
+          document.addEventListener('click', function(e){
+            var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+            if (a) { try { window.SenzBlob.onBlobDiag('anchor-download: ' + (a.getAttribute('download')||'') + ' ' + (a.href||'').slice(0,60), window.__senzBridgeNonce || ''); } catch(err) {} }
+          }, true);
           window.showSaveFilePicker = async function(opts){
             var name = (opts && opts.suggestedName) || 'download.wav';
             try { window.SenzBlob.onBlobDiag('save-picker: ' + name, window.__senzBridgeNonce || ''); } catch(e) {}
