@@ -3974,6 +3974,43 @@ abstract class BrowserActivity : AppCompatActivity() {
               var lb = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).trim().toLowerCase();
               if (lb.indexOf('download') >= 0 || lb.indexOf('unduh') >= 0) {
                 try { window.SenzBlob.onBlobDiag('klik-download: ' + lb.slice(0, 40), window.__senzBridgeNonce || ''); } catch(err) {}
+                // Handler unduh AI Studio diam total di WebView
+                // (terbukti log 13 Des 11:46: klik tercatat, tidak ada
+                // save-picker/share/anchor/open sesudahnya). Tangkap
+                // sendiri audio yang sedang tampil lalu simpan.
+                setTimeout(async function(){
+                  try {
+                    var audios = document.querySelectorAll('audio');
+                    var src = '';
+                    for (var i = 0; i < audios.length; i++) {
+                      var s2 = audios[i].currentSrc || audios[i].src || '';
+                      if (s2) { src = s2; break; }
+                    }
+                    if (!src) {
+                      window.SenzBlob.onBlobDiag('unduh-manual: audio-src kosong (' + audios.length + ' elemen)', window.__senzBridgeNonce || '');
+                      return;
+                    }
+                    var resp = await fetch(src);
+                    var blob = await resp.blob();
+                    var buf = await blob.arrayBuffer();
+                    var bytes = new Uint8Array(buf);
+                    var bin = '';
+                    for (var j = 0; j < bytes.length; j += 32768) {
+                      bin += String.fromCharCode.apply(null, bytes.subarray(j, j + 32768));
+                    }
+                    var d = new Date();
+                    var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+                    var h = d.getHours();
+                    var ampm = h >= 12 ? 'PM' : 'AM';
+                    h = h % 12; if (h === 0) h = 12;
+                    var mm = ('0' + d.getMinutes()).slice(-2);
+                    var name = 'Generated Audio ' + months[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear() + ' - ' + h + ':' + mm + ampm + '.wav';
+                    window.SenzBlob.onBlobDiag('unduh-manual: ' + name + ' ' + blob.size + 'B ' + blob.type, window.__senzBridgeNonce || '');
+                    window.SenzBlob.onBlobData(btoa(bin), name, window.__senzBridgeNonce || '');
+                  } catch(err) {
+                    try { window.SenzBlob.onBlobDiag('unduh-manual gagal: ' + err.message, window.__senzBridgeNonce || ''); } catch(e2) {}
+                  }
+                }, 600);
               }
             }
             var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
