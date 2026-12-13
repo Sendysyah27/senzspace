@@ -3942,7 +3942,32 @@ abstract class BrowserActivity : AppCompatActivity() {
           if (window.__senzSavePicker) return;
           window.__senzSavePicker = true;
           try { window.SenzBlob.onBlobDiag('save-picker siap', window.__senzBridgeNonce || ''); } catch(e) {}
+          try {
+            navigator.canShare = function(){ return true; };
+            navigator.share = async function(data){
+              try { window.SenzBlob.onBlobDiag('share: ' + ((data && data.files && data.files.length) || 0) + ' file', window.__senzBridgeNonce || ''); } catch(e) {}
+              if (data && data.files) {
+                for (var i = 0; i < data.files.length; i++) {
+                  var f = data.files[i];
+                  var buf = await f.arrayBuffer();
+                  var bytes = new Uint8Array(buf);
+                  var bin = '';
+                  for (var j = 0; j < bytes.length; j += 32768) {
+                    bin += String.fromCharCode.apply(null, bytes.subarray(j, j + 32768));
+                  }
+                  window.SenzBlob.onBlobData(btoa(bin), f.name || 'download.wav', window.__senzBridgeNonce || '');
+                }
+              }
+            };
+          } catch(e) {}
           document.addEventListener('click', function(e){
+            var b = e.target && e.target.closest ? e.target.closest('button,[role="button"]') : null;
+            if (b) {
+              var lb = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).trim().toLowerCase();
+              if (lb.indexOf('download') >= 0 || lb.indexOf('unduh') >= 0) {
+                try { window.SenzBlob.onBlobDiag('klik-download: ' + lb.slice(0, 40), window.__senzBridgeNonce || ''); } catch(err) {}
+              }
+            }
             var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
             if (a) { try { window.SenzBlob.onBlobDiag('anchor-download: ' + (a.getAttribute('download')||'') + ' ' + (a.href||'').slice(0,60), window.__senzBridgeNonce || ''); } catch(err) {} }
           }, true);
