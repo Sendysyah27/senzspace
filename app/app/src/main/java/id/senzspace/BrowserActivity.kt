@@ -3942,6 +3942,44 @@ abstract class BrowserActivity : AppCompatActivity() {
           if (window.__senzSavePicker) return;
           window.__senzSavePicker = true;
           try { window.SenzBlob.onBlobDiag('save-picker siap', window.__senzBridgeNonce || ''); } catch(e) {}
+          // AI Studio selalu membuka menu usage/drawer sendiri dan
+          // menutupi halaman — itu yang bikin generate gagal
+          // (laporan Sendy 14 Des 2026). Tutup otomatis: drawer
+          // navigasi yang terbuka + panel/dialog usage.
+          try {
+            var tutupUsage = function(){
+              try {
+                var bs = document.querySelectorAll('button,[role="button"]');
+                for (var i = 0; i < bs.length; i++) {
+                  var l = (bs[i].getAttribute('aria-label') || '').trim().toLowerCase();
+                  if ((l === 'collapse navigation menu' || l === 'tutup menu navigasi') && bs[i].offsetParent !== null) {
+                    bs[i].click();
+                    try { window.SenzBlob.onBlobDiag('usage-menu: drawer ditutup', window.__senzBridgeNonce || ''); } catch(e) {}
+                    return;
+                  }
+                }
+                var panels = document.querySelectorAll('[role="dialog"],[role="menu"]');
+                for (var j = 0; j < panels.length; j++) {
+                  var t = (panels[j].textContent || '').toLowerCase();
+                  if (panels[j].offsetParent !== null && (t.indexOf('usage') >= 0 || t.indexOf('penggunaan') >= 0) && t.indexOf('quota') >= 0) {
+                    var closes = panels[j].querySelectorAll('button,[role="button"]');
+                    for (var k = 0; k < closes.length; k++) {
+                      var cl = (closes[k].getAttribute('aria-label') || '').trim().toLowerCase();
+                      if (cl === 'close' || cl === 'tutup' || cl.indexOf('close') >= 0) {
+                        closes[k].click();
+                        try { window.SenzBlob.onBlobDiag('usage-menu: panel usage ditutup', window.__senzBridgeNonce || ''); } catch(e) {}
+                        return;
+                      }
+                    }
+                  }
+                }
+              } catch(e) {}
+            };
+            if (location.hostname === 'aistudio.google.com') {
+              setInterval(tutupUsage, 800);
+              setTimeout(tutupUsage, 300);
+            }
+          } catch(e) {}
           try {
             navigator.canShare = function(){ return true; };
             navigator.share = async function(data){
